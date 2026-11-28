@@ -641,3 +641,28 @@ def test_chained_conditions_drop_downstream_answers():
     ]
     grade = grade_submission(questions, [], None, {"Q1": "2", "Q2": "2", "Q3": "2"})
     assert grade["answers"] == {"Q1": "2"}
+
+
+def test_stats_group_by_zone(install):
+    """署名按名单部门分组，匿名按「所在片区」填空题分组。"""
+    install(FakeSvc([
+        _obj("s1", "Assessment_Survey", questions=[
+            {"id": "S1", "type": "single", "title": "岗位"},
+            {"id": "S1a", "type": "text", "title": "您所在的片区是"},
+        ]),
+        _obj("p1", "Assessment_Participant", survey_id="s1", name="张三",
+             department="泸州片区", status="completed"),
+        _obj("p2", "Assessment_Participant", survey_id="s1", name="李四",
+             department="泸州片区", status="invited"),
+        _obj("p3", "Assessment_Participant", survey_id="s1", name="王五",
+             department="成都片区", status="completed"),
+        _obj("r1", "Assessment_Response", survey_id="s1", participant_key="anon_a",
+             status="submitted", answers={"S1a": "重庆片区"}),
+        _obj("r2", "Assessment_Response", survey_id="s1", participant_key="p1",
+             status="submitted", answers={}),
+    ]))
+    stats = compute_survey_stats("s1")
+    assert stats["zone_question_id"] == "S1a"
+    assert stats["by_zone"]["泸州片区"] == {"submitted": 1, "total": 2, "completed": 1}
+    assert stats["by_zone"]["成都片区"] == {"submitted": 0, "total": 1, "completed": 1}
+    assert stats["by_zone"]["重庆片区"] == {"submitted": 1, "total": 0, "completed": 0}

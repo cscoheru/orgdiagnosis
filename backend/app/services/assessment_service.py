@@ -897,6 +897,40 @@ def compute_survey_stats(survey_key: str) -> dict:
         and str(r.get("properties", {}).get("participant_key") or "").startswith("anon_")
     )
 
+    # 按片区：分子优先用名单里的部门（署名模式），没有名单时用「所在的片区」填空题。
+    # 分母只可能来自名单；匿名问卷 total=0，前端按「已作答 + 占已作答比例」展示。
+    survey = get_survey(survey_key)
+    questions = (survey or {}).get("properties", {}).get("questions") or []
+    zone_question_id = next(
+        (
+            q.get("id")
+            for q in questions
+            if q.get("type") == "text" and "片区" in str(q.get("title") or "")
+        ),
+        None,
+    )
+    participant_by_key = {p.get("_key"): p for p in participants}
+    by_zone: dict[str, dict] = {}
+    for response in responses:
+        props = response.get("properties", {})
+        if props.get("status") != "submitted":
+            continue
+        participant = participant_by_key.get(props.get("participant_key"))
+        zone = (participant or {}).get("properties", {}).get("department")
+        if not zone and zone_question_id:
+            zone = (props.get("answers") or {}).get(zone_question_id)
+        zone = str(zone).strip() if zone not in (None, "") else "未填写"
+        bucket = by_zone.setdefault(zone, {"submitted": 0, "total": 0, "completed": 0})
+        bucket["submitted"] += 1
+
+    for participant in participants:
+        props = participant.get("properties", {})
+        zone = str(props.get("department") or "").strip() or "未分组"
+        bucket = by_zone.setdefault(zone, {"submitted": 0, "total": 0, "completed": 0})
+        bucket["total"] += 1
+        if props.get("status") == "completed":
+            bucket["completed"] += 1
+
     by_dept: dict[str, dict] = {}
     for p in participants:
         props = p.get("properties", {})
@@ -916,6 +950,8 @@ def compute_survey_stats(survey_key: str) -> dict:
         "by_department": by_dept,
         "submitted_responses": submitted_responses,
         "anonymous_submitted": anonymous_submitted,
+        "by_zone": by_zone,
+        "zone_question_id": zone_question_id,
     }
 
 

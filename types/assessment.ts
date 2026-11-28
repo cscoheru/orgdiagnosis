@@ -209,6 +209,10 @@ export interface SurveyStats {
   submitted_responses?: number;
   /** 其中匿名作答数 */
   anonymous_submitted?: number;
+  /** 按片区：submitted=已作答，total/completed 来自名单（匿名问卷为 0） */
+  by_zone?: Record<string, { submitted: number; total: number; completed: number }>;
+  /** 识别出的“片区”填空题 id（用于说明统计口径） */
+  zone_question_id?: string | null;
 }
 
 export interface PublicSurveyData {

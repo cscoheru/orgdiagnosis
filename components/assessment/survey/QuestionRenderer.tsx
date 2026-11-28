@@ -99,6 +99,7 @@ export default function QuestionRenderer({
         <TextInput
           value={typeof value === 'string' ? value : ''}
           maxChars={question.max_chars}
+          required={question.required}
           onChange={(next) => onChange(next)}
         />
       )}
@@ -327,8 +328,8 @@ function MatrixGrid({
 }
 
 function TextInput({
-  value, maxChars, onChange,
-}: { value: string; maxChars?: number; onChange: (next: string) => void }) {
+  value, maxChars, required, onChange,
+}: { value: string; maxChars?: number; required?: boolean; onChange: (next: string) => void }) {
   return (
     <div>
       <textarea
@@ -337,7 +338,7 @@ function TextInput({
         onChange={(e) => onChange(e.target.value)}
         rows={3}
         className="w-full text-base border border-gray-200 rounded-xl p-3 focus:outline-none focus:border-gray-400 resize-y"
-        placeholder="请填写（可不答）"
+        placeholder={required ? '请填写' : '请填写（可不答）'}
       />
       {maxChars ? (
         <p className="text-xs text-gray-400 mt-1 text-right">{value.length}/{maxChars}</p>

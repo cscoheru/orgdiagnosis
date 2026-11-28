@@ -296,6 +296,21 @@ def api_export_tracking(key: str, request: Request,
                     headers={"Content-Disposition": _content_disposition(filename)})
 
 
+@router.get("/assessment/surveys/{key}/qrcode", summary="链接二维码（匿名 PNG / 署名 ZIP）")
+def api_qrcode(key: str, request: Request, base_url: str | None = Query(None)):
+    """匿名问卷返回共享链接 PNG；署名问卷返回每人的二维码 ZIP。
+
+    二维码编码的是对外链接（PUBLIC_SURVEY_BASE_URL），链接在问卷关闭/过期后
+    由作答页返回 410，因此二维码与问卷有效期一致。
+    """
+    try:
+        content, filename, media = ops.build_qr_bundle(key, _base_url(request, base_url))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    return Response(content=content, media_type=media,
+                    headers={"Content-Disposition": _content_disposition(filename)})
+
+
 # ──────────────────────────────────────────────
 # 发送
 # ──────────────────────────────────────────────

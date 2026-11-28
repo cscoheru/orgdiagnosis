@@ -135,15 +135,7 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
   }
 
   const subTabs: SubTab[] = isCustom
-    ? [
-        'questions',
-        'participants',
-        'send',
-        // 匿名问卷没有名单，「完成追踪」只能算出 0%，反而误导：直接不显示。
-        ...(p.anonymous ? [] : (['tracking'] as SubTab[])),
-        'results',
-        'stats',
-      ]
+    ? ['questions', 'participants', 'send', 'tracking', 'results', 'stats']
     : ['participants', 'tracking', 'results'];
 
   const tabLabels: Record<SubTab, string> = {
@@ -397,7 +389,7 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
       )}
 
       {activeTab === 'tracking' && stats && (
-        <TrackingView stats={stats} participants={participants} />
+        <TrackingView stats={stats} participants={participants} anonymous={!!p.anonymous} />
       )}
 
       {activeTab === 'results' && (
@@ -421,9 +413,17 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
 }
 
 
-function TrackingView({ stats, participants }: { stats: SurveyStats; participants: SurveyParticipant[] }) {
-  const byDept = stats.by_department;
-  const deptEntries = Object.entries(byDept);
+function TrackingView({
+  stats, participants, anonymous,
+}: {
+  stats: SurveyStats;
+  participants: SurveyParticipant[];
+  anonymous: boolean;
+}) {
+  const zoneEntries = Object.entries(stats.by_zone || {}).sort(
+    (a, b) => b[1].submitted - a[1].submitted || a[0].localeCompare(b[0], 'zh-CN'),
+  );
+  const totalSubmitted = stats.submitted_responses ?? 0;
 
   // Recent completions
   const recentCompletions = participants
@@ -433,37 +433,72 @@ function TrackingView({ stats, participants }: { stats: SurveyStats; participant
 
   return (
     <div className="space-y-4">
-      {/* Progress bar */}
+      {/* Overall */}
       <div className="bg-white border border-gray-200 rounded-xl p-4">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-sm font-medium text-gray-700">整体完成率</span>
-          <span className="text-sm font-bold text-indigo-700">{(stats.completion_rate * 100).toFixed(1)}%</span>
-        </div>
-        <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-          <div className="h-full bg-indigo-500 rounded-full transition-all" style={{ width: `${stats.completion_rate * 100}%` }} />
-        </div>
+        {anonymous ? (
+          <>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-sm font-medium text-gray-700">已提交作答</span>
+              <span className="text-sm font-bold text-indigo-700">{totalSubmitted} 份</span>
+            </div>
+            <p className="text-xs text-gray-400 leading-relaxed">
+              匿名问卷不建立名单，无法计算「已作答 / 总人数」。导入名单并改为署名发放后，
+              这里会显示每个片区的完成率。
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-sm font-medium text-gray-700">整体完成率</span>
+              <span className="text-sm font-bold text-indigo-700">{(stats.completion_rate * 100).toFixed(1)}%</span>
+            </div>
+            <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
+              <div className="h-full bg-indigo-500 rounded-full transition-all" style={{ width: `${stats.completion_rate * 100}%` }} />
+            </div>
+            <p className="text-xs text-gray-400 mt-2">已完成 {stats.completed} / 总人数 {stats.total}</p>
+          </>
+        )}
       </div>
 
-      {/* By department */}
-      {deptEntries.length > 1 && (
+      {/* By zone */}
+      {zoneEntries.length > 0 && (
         <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <h3 className="text-sm font-semibold text-gray-800 mb-3">按部门统计</h3>
-          <div className="space-y-2">
-            {deptEntries.map(([dept, d]) => (
-              <div key={dept} className="flex items-center gap-3">
-                <span className="text-sm text-gray-600 w-24 flex-shrink-0">{dept}</span>
-                <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-green-500 rounded-full" style={{ width: `${d.total > 0 ? (d.completed / d.total) * 100 : 0}%` }} />
+          <h3 className="text-sm font-semibold text-gray-800 mb-1">按片区</h3>
+          <p className="text-xs text-gray-400 mb-3">
+            {anonymous
+              ? '片区来自作答中的「您所在的片区是」；分母需导入名单后才可计算。'
+              : '片区取名单中的部门字段；完成率 = 已完成人数 / 该片区总人数。'}
+          </p>
+          <div className="space-y-3">
+            {zoneEntries.map(([zone, d]) => {
+              const ratio = anonymous
+                ? (totalSubmitted > 0 ? d.submitted / totalSubmitted : 0)
+                : (d.total > 0 ? d.completed / d.total : 0);
+              return (
+                <div key={zone}>
+                  <div className="flex items-center justify-between mb-1 gap-3">
+                    <span className="text-sm text-gray-700 truncate">{zone}</span>
+                    <span className="text-xs text-gray-500 flex-shrink-0">
+                      {anonymous
+                        ? `已作答 ${d.submitted} · 占 ${(ratio * 100).toFixed(1)}%`
+                        : `已完成 ${d.completed}/${d.total} · ${(ratio * 100).toFixed(1)}%`}
+                    </span>
+                  </div>
+                  <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-green-500 rounded-full"
+                      style={{ width: `${Math.min(ratio * 100, 100)}%` }}
+                    />
+                  </div>
                 </div>
-                <span className="text-xs text-gray-500 w-16 text-right">{d.completed}/{d.total}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
       {/* Recent completions */}
-      {recentCompletions.length > 0 && (
+      {!anonymous && recentCompletions.length > 0 && (
         <div className="bg-white border border-gray-200 rounded-xl p-4">
           <h3 className="text-sm font-semibold text-gray-800 mb-3">最近完成</h3>
           <div className="space-y-2">
