@@ -689,3 +689,37 @@ def test_find_response_by_participant(install):
     found = find_response_by_participant("s1", "anon_dev1")
     assert found and found["properties"]["status"] == "submitted"
     assert find_response_by_participant("s1", "anon_other") is None
+
+
+def test_clone_survey_copies_structure_not_responses(install):
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", project_id="p", title="原问卷", status="published",
+             share_token="tok", deadline="2026-01-01", anonymous=True,
+             questions=[{"id": "Q1", "type": "single", "title": "题"}],
+             sections=[{"id": "sec", "title": "节"}], scoring_model={"dimensions": []},
+             numbering="original", collect_identity=[{"id": "dept", "label": "部门"}]),
+        _obj("p1", "Assessment_Participant", survey_id="s1", name="张三"),
+        _obj("r1", "Assessment_Response", survey_id="s1", status="submitted"),
+    ]))
+    from app.services.assessment_service import clone_survey
+
+    cloned = clone_survey("s1")
+    props = cloned["properties"]
+    assert props["status"] == "draft"
+    assert props["title"] == "原问卷（副本）"
+    assert props["deadline"] is None
+    assert "share_token" not in props
+    assert props["questions"] == [{"id": "Q1", "type": "single", "title": "题"}]
+    assert props["numbering"] == "original"
+    # 参与者和作答一个都不复制
+    assert len([o for o in fake.store.values() if o["model_key"] == "Assessment_Participant"]) == 1
+    assert len([o for o in fake.store.values() if o["model_key"] == "Assessment_Response"]) == 1
+
+
+def test_clone_survey_missing(install):
+    import pytest as _pytest
+    from app.services.assessment_service import clone_survey
+
+    install(FakeSvc([]))
+    with _pytest.raises(ValueError):
+        clone_survey("nope")

@@ -143,6 +143,14 @@ export async function listSurveys(projectId: string) {
   return apiFetch<{ items: Survey[]; total: number }>(`/api/v1/assessment/surveys?project_id=${projectId}`);
 }
 
+/** 复刻问卷结构（题目/章节/量表/设置），不复制参与者和作答，新问卷为草稿。 */
+export async function cloneSurvey(key: string, title?: string) {
+  return apiFetch<{ survey: Survey }>(`/api/v1/assessment/surveys/${key}/clone`, {
+    method: 'POST',
+    body: JSON.stringify(title ? { title } : {}),
+  });
+}
+
 export async function getSurveyDetail(key: string) {
   return apiFetch<{ survey: Survey; stats: SurveyStats }>(`/api/v1/assessment/surveys/${key}`);
 }

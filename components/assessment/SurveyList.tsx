@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { publishSurvey, closeSurvey, deleteSurvey } from '@/lib/api/assessment-api';
+import { cloneSurvey, publishSurvey, closeSurvey, deleteSurvey } from '@/lib/api/assessment-api';
 import { formatServerDate } from '@/lib/utils/datetime';
 import type { Survey } from '@/types/assessment';
 
@@ -28,11 +28,12 @@ const TEMPLATE_LABELS: Record<string, string> = {
 export default function SurveyList({ surveys, onRefresh, onSelect, onCreateClick }: Props) {
   const [actionKey, setActionKey] = useState<string | null>(null);
 
-  const handleAction = async (key: string, action: 'publish' | 'close' | 'delete') => {
+  const handleAction = async (key: string, action: 'publish' | 'close' | 'clone' | 'delete') => {
     setActionKey(key);
     try {
       if (action === 'publish') await publishSurvey(key);
       else if (action === 'close') await closeSurvey(key);
+      else if (action === 'clone') await cloneSurvey(key);
       else if (action === 'delete') {
         if (!confirm('确定删除此问卷？已收到作答的问卷不能删除，需要先「关闭」保留数据。')) {
           setActionKey(null);
@@ -119,6 +120,14 @@ export default function SurveyList({ surveys, onRefresh, onSelect, onCreateClick
                     {busy ? '...' : '关闭'}
                   </button>
                 )}
+                <button
+                  onClick={() => handleAction(s._key, 'clone')}
+                  disabled={busy}
+                  className="px-3 py-1 text-xs text-indigo-700 bg-indigo-50 rounded-lg hover:bg-indigo-100 disabled:opacity-50"
+                  title="复制题目与设置，不复制参与者和作答"
+                >
+                  {busy ? '...' : '复刻'}
+                </button>
                 {/* 删除的判据是「有没有收到作答」，不是状态：误点发布后也要能撤回。
                     有作答的问卷后端会拒，并提示改用「关闭」。 */}
                 <button

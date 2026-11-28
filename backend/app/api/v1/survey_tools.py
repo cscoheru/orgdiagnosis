@@ -377,7 +377,7 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
 @limiter.limit("60/minute")
 async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     from app.services.assessment_service import (
-        SUBMIT_LOCK, create_or_update_response, find_response_by_participant,
+        create_or_update_response, find_response_by_participant, submit_lock,
     )
 
     survey = ops.find_survey_by_share_token(share_token)
@@ -423,7 +423,7 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     answers = grade["answers"]
 
     # 锁内二次检查：并发提交时只允许一个请求落库。
-    with SUBMIT_LOCK:
+    with submit_lock(survey["_key"], submission_id):
         existing = find_response_by_participant(survey["_key"], submission_id)
         if existing and existing.get("properties", {}).get("status") == "submitted":
             raise HTTPException(409, "您已完成作答，不能重复提交")

@@ -20,6 +20,7 @@ from app.services.assessment_service import (
     generate_competency_report,
     # Survey management
     create_survey, get_survey, list_surveys, update_survey,
+    clone_survey,
     publish_survey, close_survey, delete_survey,
     add_participants, list_participants, get_participant_by_token,
     get_participant,
@@ -527,6 +528,15 @@ def api_list_surveys(project_id: str = Query(...)):
     return {"items": items, "total": len(items)}
 
 
+@router.post("/assessment/surveys/{key}/clone", summary="复刻问卷（不含作答）")
+def api_clone_survey(key: str, data: dict | None = None):
+    try:
+        obj = clone_survey(key, (data or {}).get("title"))
+        return {"survey": obj}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
 @router.get("/assessment/surveys/{key}", summary="问卷详情")
 def api_get_survey(key: str):
     obj = get_survey(key)
@@ -709,9 +719,9 @@ def api_public_save(invite_token: str, data: dict):
     template = survey["properties"]["template"]
     answers = data.get("answers", {})
 
-    from app.services.assessment_service import SUBMIT_LOCK, find_response_by_participant
+    from app.services.assessment_service import find_response_by_participant, submit_lock
 
-    with SUBMIT_LOCK:
+    with submit_lock(survey_key, p_key):
         existing = find_response_by_participant(survey_key, p_key)
         if existing and existing.get("properties", {}).get("status") == "submitted":
             raise HTTPException(409, "您已完成作答，不能继续修改")
@@ -750,7 +760,7 @@ def api_public_submit(invite_token: str, data: dict):
     if not isinstance(answers, dict):
         raise HTTPException(422, "answers 必须是对象")
 
-    from app.services.assessment_service import SUBMIT_LOCK, find_response_by_participant
+    from app.services.assessment_service import find_response_by_participant, submit_lock
 
     existing = find_response_by_participant(survey_key, p_key)
     if existing and existing.get("properties", {}).get("status") == "submitted":
@@ -785,7 +795,7 @@ def api_public_submit(invite_token: str, data: dict):
     answers = grade["answers"]
 
     # 锁内二次检查：并发提交时只允许一个请求落库。
-    with SUBMIT_LOCK:
+    with submit_lock(survey_key, p_key):
         existing = find_response_by_participant(survey_key, p_key)
         if existing and existing.get("properties", {}).get("status") == "submitted":
             raise HTTPException(409, "您已完成作答，不能重复提交")

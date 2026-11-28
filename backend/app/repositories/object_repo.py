@@ -7,6 +7,12 @@ from app.kernel.exceptions import handle_arango_error
 
 COLLECTION_NAME = "sys_objects"
 
+# 只允许按这些属性过滤，避免把任意字段名拼进 AQL。
+FILTERABLE_FIELDS = {
+    "survey_id", "participant_key", "invite_token", "share_token",
+    "project_id", "status", "department", "name",
+}
+
 
 class ObjectRepository:
     """对象实例仓库"""
@@ -52,6 +58,64 @@ class ObjectRepository:
                 },
             )
             return list(cursor)
+        except Exception as e:
+            raise handle_arango_error(e)
+
+    def _filter_clause(self, filters: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        clauses = ""
+        binds: dict[str, Any] = {}
+        for index, (field, value) in enumerate(filters.items()):
+            if field not in FILTERABLE_FIELDS:
+                raise ValueError(f"不允许按字段过滤：{field}")
+            name = f"v{index}"
+            clauses += f"\n            FILTER doc.properties.{field} == @{name}"
+            binds[name] = value
+        return clauses, binds
+
+    def find_by_properties(
+        self, model_key: str, filters: dict[str, Any], limit: int = 1
+    ) -> list[dict[str, Any]]:
+        """按 model_key + properties 精确查找（走持久化索引）。
+
+        提交/打开链接这类热路径必须用它，不能全表扫描后再在 Python 里过滤。
+        """
+        try:
+            clause, binds = self._filter_clause(filters)
+            aql = f"""
+            FOR doc IN @@collection
+            FILTER doc.model_key == @model_key{clause}
+            LIMIT @limit
+            RETURN doc
+            """
+            binds.update({
+                "@collection": COLLECTION_NAME,
+                "model_key": model_key,
+                "limit": limit,
+            })
+            return list(self._db.aql.execute(aql, bind_vars=binds))
+        except Exception as e:
+            raise handle_arango_error(e)
+
+    def list_by_properties(
+        self, model_key: str, filters: dict[str, Any], limit: int = 100, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """按 model_key + properties 分页列表（走持久化索引）。"""
+        try:
+            clause, binds = self._filter_clause(filters)
+            aql = f"""
+            FOR doc IN @@collection
+            FILTER doc.model_key == @model_key{clause}
+            SORT doc._key ASC
+            LIMIT @offset, @limit
+            RETURN doc
+            """
+            binds.update({
+                "@collection": COLLECTION_NAME,
+                "model_key": model_key,
+                "offset": offset,
+                "limit": limit,
+            })
+            return list(self._db.aql.execute(aql, bind_vars=binds))
         except Exception as e:
             raise handle_arango_error(e)
 

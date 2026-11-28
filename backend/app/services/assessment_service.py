@@ -10,6 +10,7 @@ import math
 import os
 import secrets
 import threading
+import copy
 from pathlib import Path
 from typing import Any
 from datetime import datetime
@@ -17,9 +18,20 @@ from loguru import logger
 
 DATA_DIR = Path(__file__).parent.parent.parent / "data" / "assessment"
 
-# 提交去重的进程内互斥：避免两个并发请求同时通过 check-then-create。
-# 单进程部署下足够；多 worker 仍需要数据库唯一索引兜底。
-SUBMIT_LOCK = threading.Lock()
+# 提交去重按 (问卷, 参与者/设备) 加锁：同一人串行，不同人可并行。
+# 全局锁会让几百人并发退化成单线程，这里必须按 key 分片。
+_SUBMIT_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_SUBMIT_LOCKS_GUARD = threading.Lock()
+
+
+def submit_lock(survey_key: str, participant_key: str) -> threading.Lock:
+    key = (survey_key, participant_key)
+    with _SUBMIT_LOCKS_GUARD:
+        lock = _SUBMIT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SUBMIT_LOCKS[key] = lock
+        return lock
 
 
 # ──────────────────────────────────────────────
@@ -588,6 +600,40 @@ def get_survey(key: str) -> dict | None:
     return svc.get_object(key)
 
 
+def clone_survey(survey_key: str, title: str | None = None) -> dict:
+    """复刻问卷结构（题目/章节/量表/设置），不复制参与者与作答。
+
+    新问卷始终是 draft、没有 share_token、deadline 清空：复刻出来是一份
+    干净的底稿，发给谁、什么时候截止由使用者重新决定。
+    """
+    from app.models.kernel.meta_model import ObjectCreate
+
+    source = get_survey(survey_key)
+    if not source:
+        raise ValueError("问卷不存在")
+    props = source.get("properties", {})
+    new_title = (title or f"{props.get('title') or '未命名问卷'}（副本）").strip()[:200]
+    cloned = {
+        "project_id": props.get("project_id"),
+        "title": new_title,
+        "description": props.get("description", ""),
+        "template": props.get("template", "custom"),
+        "status": "draft",
+        "anonymous": bool(props.get("anonymous", False)),
+        "deadline": None,
+        "numbering": props.get("numbering") or "sequential",
+        "questions": copy.deepcopy(props.get("questions") or []),
+        "sections": copy.deepcopy(props.get("sections") or []),
+        "scoring_model": copy.deepcopy(props.get("scoring_model")),
+        "collect_identity": copy.deepcopy(props.get("collect_identity") or []),
+        "send_config": copy.deepcopy(props.get("send_config")),
+        "source_docx": props.get("source_docx") or "",
+        "import_warnings": [],
+        "created_at": _now_iso(),
+    }
+    return _get_svc().create_object(ObjectCreate(model_key="Assessment_Survey", properties=cloned))
+
+
 def list_surveys(project_id: str) -> list[dict]:
     svc = _get_svc()
     return [
@@ -746,9 +792,29 @@ def list_participants(survey_key: str) -> list[dict]:
 
 def get_participant_by_token(invite_token: str) -> dict | None:
     svc = _get_svc()
+    repo = getattr(svc, "_object_repo", None)
+    if repo is not None and hasattr(repo, "find_by_properties"):
+        found = repo.find_by_properties(
+            "Assessment_Participant", {"invite_token": invite_token}, limit=1
+        )
+        return found[0] if found else None
     for p in _iter_objects(svc, "Assessment_Participant"):
         if p.get("properties", {}).get("invite_token") == invite_token:
             return p
+    return None
+
+
+def find_survey_by_share_token(share_token: str) -> dict | None:
+    svc = _get_svc()
+    repo = getattr(svc, "_object_repo", None)
+    if repo is not None and hasattr(repo, "find_by_properties"):
+        found = repo.find_by_properties(
+            "Assessment_Survey", {"share_token": share_token}, limit=1
+        )
+        return found[0] if found else None
+    for item in _iter_objects(svc, "Assessment_Survey"):
+        if item.get("properties", {}).get("share_token") == share_token:
+            return item
     return None
 
 
@@ -968,6 +1034,14 @@ def compute_survey_stats(survey_key: str) -> dict:
 # --- Internal helpers ---
 
 def _find_response(svc, survey_key: str, participant_key: str) -> dict | None:
+    repo = getattr(svc, "_object_repo", None)
+    if repo is not None and hasattr(repo, "find_by_properties"):
+        found = repo.find_by_properties(
+            "Assessment_Response",
+            {"survey_id": survey_key, "participant_key": participant_key},
+            limit=1,
+        )
+        return found[0] if found else None
     for r in _iter_objects(svc, "Assessment_Response"):
         props = r.get("properties", {})
         if props.get("survey_id") == survey_key and props.get("participant_key") == participant_key:

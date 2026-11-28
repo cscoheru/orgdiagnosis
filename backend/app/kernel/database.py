@@ -84,6 +84,22 @@ else:
                 except CollectionCreateError:
                     pass
 
+            # 热路径索引：提交时按 (survey_id, participant_key) 查重、公开链接按
+            # invite_token / share_token 定位。没有索引时每次请求都要全表扫描，
+            # 几百人并发会直接把数据库打满。已存在时 Arango 会报错，忽略即可。
+            objects = db.collection("sys_objects")
+            for fields in (
+                ["model_key"],
+                ["properties.survey_id"],
+                ["properties.survey_id", "properties.participant_key"],
+                ["properties.invite_token"],
+                ["properties.share_token"],
+            ):
+                try:
+                    objects.add_persistent_index(fields=fields, in_background=True)
+                except Exception:
+                    pass
+
         @classmethod
         def close(cls) -> None:
             if cls._client is not None:

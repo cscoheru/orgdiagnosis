@@ -122,14 +122,12 @@ def ensure_share_token(survey_key: str, base_url: str) -> dict:
 
 
 def find_survey_by_share_token(share_token: str) -> dict | None:
-    from app.services.assessment_service import _get_svc, _iter_objects
+    # 走 share_token 索引；匿名作答的每次 GET 都会调用它。
+    from app.services.assessment_service import (
+        find_survey_by_share_token as _find_survey_by_share_token,
+    )
 
-    svc = _get_svc()
-    for item in _iter_objects(svc, "Assessment_Survey"):
-        props = item.get("properties", {})
-        if props.get("share_token") and props.get("share_token") == share_token:
-            return item
-    return None
+    return _find_survey_by_share_token(share_token)
 
 
 def grade_submission(questions: list[dict], sections: list[dict] | None,
