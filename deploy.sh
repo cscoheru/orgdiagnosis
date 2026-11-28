@@ -1,65 +1,64 @@
-#!/bin/bash
-# Org-Diagnosis Backend Deploy Script
-# Usage: ./deploy.sh [branch]
-# Deploys backend to HK Docker node
+#!/usr/bin/env bash
+# Org-Diagnosis 部署：把仓库同步到 hk103，构建并启动 4 个容器
+# （arangodb / minio / api / web），由宿主机 nginx-gateway 按容器名反代。
+#
+# 用法： ./deploy.sh
+set -euo pipefail
 
-set -e
+REMOTE_HOST=${REMOTE_HOST:-hk}
+REMOTE_ROOT=/opt/org-diagnosis
+SRC_DIR="$REMOTE_ROOT/src"
+LOCAL_ROOT="$(cd "$(dirname "$0")" && pwd)"
 
-BRANCH=${1:-main}
-LOCAL_BACKEND="$(dirname "$0")/backend"
-REMOTE="root@103.59.103.85"
-REMOTE_DIR="/opt/org-diagnosis/backend"
+echo "=== Org-Diagnosis deploy → $REMOTE_HOST:$SRC_DIR ==="
 
-echo "=== Org-Diagnosis Deploy ==="
-echo "Branch: $BRANCH"
-echo "Remote: $REMOTE:$REMOTE_DIR"
-echo ""
+# 只同步代码；运行期数据、密钥、依赖目录都留在服务器上
+rsync -az --delete \
+  --exclude '/node_modules' \
+  --exclude '/.next' \
+  --exclude '/.git' \
+  --exclude '/.serena' \
+  --exclude '/test-results' \
+  --exclude '/playwright-report' \
+  --exclude '/data' \
+  --exclude '/output' \
+  --exclude '/storage' \
+  --exclude '/backend/venv' \
+  --exclude '/backend/data' \
+  --exclude '/backend/storage' \
+  --exclude '/backend/output' \
+  --exclude '/backend/.env' \
+  --exclude '/backend/__pycache__' \
+  --exclude '/.env' \
+  --exclude '/.env.local' \
+  --exclude '.DS_Store' \
+  "$LOCAL_ROOT/" "$REMOTE_HOST:$SRC_DIR/"
 
-# Ensure latest code
-echo ">>> Pulling latest code..."
-git pull origin "$BRANCH" 2>/dev/null || echo "(Not on a git branch, using local files)"
+echo ">>> Building images (first run takes a few minutes)..."
+ssh "$REMOTE_HOST" "cd $SRC_DIR && docker compose build"
 
-# Sync backend code (exclude local artifacts)
-echo ">>> Syncing code to HK..."
-rsync -avz --delete \
-  --exclude '__pycache__' \
-  --exclude '.venv' \
-  --exclude 'data/' \
-  --exclude '.env' \
-  --exclude 'checkpoints/' \
-  --exclude 'scripts/competency/input/' \
-  -e "ssh -J hk-jump" \
-  "$LOCAL_BACKEND/" \
-  "${REMOTE}:${REMOTE_DIR}/"
+echo ">>> Starting stack..."
+ssh "$REMOTE_HOST" "cd $SRC_DIR && docker compose up -d --remove-orphans"
 
-# Rebuild Docker image
-echo ">>> Building Docker image..."
-ssh hk-jump "cd ${REMOTE_DIR} && docker build -t org-diagnosis-api:latest ."
-
-# Restart container (recreate to pick up new image)
-echo ">>> Restarting container..."
-ssh hk-jump "
-  docker stop org-diagnosis-api 2>/dev/null || true
-  docker rm org-diagnosis-api 2>/dev/null || true
-  docker run -d \
-    --name org-diagnosis-api \
-    --restart unless-stopped \
-    --network cb-network \
-    -p 127.0.0.1:8000:8000 \
-    -v /opt/org-diagnosis/backend/.env:/app/.env \
-    -v /opt/org-diagnosis/data:/app/data \
-    -v /opt/org-diagnosis/output:/app/output \
-    org-diagnosis-api:latest
-  docker network connect docker_internal org-diagnosis-api
-"
-
-# Health check
+# api / web 不再发布宿主机端口（docker_internal 是 internal=true，而且
+# 对外只经 nginx-gateway 反代），所以健康检查改为容器内自测 + 公网端到端。
 echo ">>> Health check..."
-sleep 5
-HEALTH=$(ssh hk-jump "curl -sf http://localhost:8000/api/health" 2>&1)
-echo "API: $HEALTH"
+ssh "$REMOTE_HOST" '
+  for i in $(seq 1 30); do
+    docker exec org-diagnosis-api curl -sf http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break
+    sleep 2
+  done
+  echo -n "api  "
+  docker exec org-diagnosis-api curl -sf http://127.0.0.1:8000/api/health || echo "FAILED"
 
-echo ""
-echo "=== Deploy Complete ==="
-echo "API: https://org-diagnosis.3strategy.cc"
-echo "Logs: ssh hk-jump 'docker logs org-diagnosis-api --tail 50 -f'"
+  echo -n "web  "
+  docker exec org-diagnosis-web node -e "fetch(\"http://127.0.0.1:3000/\").then(r=>{console.log(\"HTTP \"+r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error(e.message);process.exit(1)})" || echo "FAILED"
+
+  echo -n "public "
+  curl -s -o /dev/null -w "HTTP %{http_code}\n" https://org-diagnosis.3strategy.cc/api/health || echo "FAILED"
+'
+
+echo
+echo "=== Done ==="
+echo "Public: https://org-diagnosis.3strategy.cc"
+echo "Logs:   ssh $REMOTE_HOST 'docker logs -f org-diagnosis-api'"

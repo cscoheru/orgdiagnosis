@@ -1,0 +1,116 @@
+name: org-diagnosis
+
+# 全部服务挂在既有的 docker_internal 网络上，nginx-gateway 按容器名反代，
+# 不再依赖 172.17.0.1:PORT 这种宿主机端口写法。
+
+# hk103 根分区只有 32G 且已接近打满，容器 json 日志必须限长，
+# 否则一次启动批量种子（几百条请求）就能把磁盘写满。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  arangodb:
+    image: arangodb:3.11
+    container_name: org-diagnosis-arangodb
+    logging: *default-logging
+    restart: unless-stopped
+    environment:
+      ARANGO_ROOT_PASSWORD: ${ARANGO_ROOT_PASSWORD:?ARANGO_ROOT_PASSWORD is required}
+    volumes:
+      - arango_data:/var/lib/arangodb3
+      - arango_apps:/var/lib/arangodb3-apps
+    networks:
+      - internal
+    healthcheck:
+      # arangodb:3.11 基于 Alpine，没有 bash，/dev/tcp 是 bash 特性用不了。
+      # arangosh 执行真实查询，确认的是"数据库就绪"而不只是"端口开着"。
+      test: ["CMD-SHELL", "arangosh --server.endpoint tcp://127.0.0.1:8529 --server.username root --server.password \"$$ARANGO_ROOT_PASSWORD\" --javascript.execute-string 'db._version()' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  minio:
+    image: minio/minio:latest
+    container_name: org-diagnosis-minio
+    logging: *default-logging
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+    volumes:
+      - minio_data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: org-diagnosis-api:latest
+    container_name: org-diagnosis-api
+    logging: *default-logging
+    restart: unless-stopped
+    depends_on:
+      arangodb:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    volumes:
+      # 应用用 load_dotenv(override=True) 读 /app/.env，这里必须是真实配置
+      - /opt/org-diagnosis/backend/.env:/app/.env:ro
+      - /opt/org-diagnosis/backend/data:/app/data
+      - /opt/org-diagnosis/backend/storage:/app/storage
+      - /opt/org-diagnosis/backend/output:/app/output
+    networks:
+      # internal: 与 nginx-gateway / arangodb / minio 互通
+      # egress:   docker_internal 是 internal=true，没有默认路由，必须另挂一张网才能出网
+      - internal
+      - egress
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 构建期把这些值内联进客户端 bundle。API_URL 缺失时前端会静默回落
+        # http://localhost:8000（打到访客本机），所以这里强制要求非空，
+        # 让缺配置在 build 阶段就炸掉，而不是上线后表现为"接口全挂"。
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL is required}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+    image: org-diagnosis-web:latest
+    container_name: org-diagnosis-web
+    logging: *default-logging
+    restart: unless-stopped
+    depends_on:
+      - api
+    networks:
+      - internal
+      - egress
+
+networks:
+  internal:
+    external: true
+    name: docker_internal
+  # docker_internal 是 internal=true（无默认路由、端口无法发布），
+  # 但 API 要访问 Supabase / 大模型接口，web 的 SSR 也要出网，
+  # 所以再挂一张普通 bridge。容器名解析按"查询方所在网络"返回地址，
+  # nginx 只在 docker_internal 上，仍拿到该网段的 IP。
+  egress:
+    driver: bridge
+
+volumes:
+  arango_data:
+  arango_apps:
+  minio_data:

@@ -118,8 +118,10 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description="企业组织诊断系统后端 API",
     lifespan=lifespan,
-    state={"limiter": limiter}
 )
+# FastAPI() 不接受 state= 关键字参数；slowapi 的约定是把 limiter 挂到
+# app.state 上，装饰器运行时通过 request.app.state.limiter 取回。
+app.state.limiter = limiter
 
 # Rate limit exceeded handler
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)

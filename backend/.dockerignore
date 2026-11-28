@@ -1,0 +1,24 @@
+# 运行期目录由 volume 挂载，不打进镜像
+data
+output
+storage
+
+# 本地环境
+venv
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.DS_Store
+
+# 密钥
+.env
+.env.*
+!.env.example
+!.env.hk.example
+
+# 测试与本地产物
+tests
+main.py.corrupted.bak
+*.bak
+*.log
