@@ -812,6 +812,11 @@ META_MODELS = [
             {"field_name": "share_token", "field_type": "string", "is_required": False, "description": "匿名模式的共享链接令牌"},
             {"field_name": "collect_identity", "field_type": "object", "is_required": False, "description": "匿名模式需访客自填的身份字段"},
             {"field_name": "send_config", "field_type": "object", "is_required": False, "description": "发送配置（邮件主题/正文模板/发件人显示名）"},
+            # 题号显示口径，不是数据口径：题目 id（A1/F9a）是条件跳转、量表维度和作答
+            # 记录的锚点，任何情况下都不跟着这个开关变。
+            {"field_name": "numbering", "field_type": "enum", "is_required": False,
+             "enum_options": ["sequential", "original"], "default_value": "sequential",
+             "description": "填写页题号：sequential=连续编号，original=保留导入时的原题号"},
             {"field_name": "source_docx", "field_type": "string", "is_required": False, "description": "导入来源文件名（不保留原始文件）"},
             {"field_name": "import_warnings", "field_type": "object", "is_required": False, "description": "导入时产生的待人工确认项"},
         ],

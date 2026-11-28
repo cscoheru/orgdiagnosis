@@ -3,13 +3,15 @@
 import { useRef, useState } from 'react';
 import { createSurvey, deleteSurvey, updateSurvey } from '@/lib/api/assessment-api';
 import { applyDocxImport, previewDocxImport } from '@/lib/api/survey-tools-api';
-import type { ImportPreview, SurveyIdentityField } from '@/types/survey';
+import type { ImportPreview, SurveyIdentityField, SurveyNumbering } from '@/types/survey';
 
 interface Props {
   projectId: string;
   /** create: 新建问卷后导入；reimport: 覆盖当前问卷的题目与量表 */
   mode?: 'create' | 'reimport';
   surveyKey?: string;
+  /** 重新导入时沿用当前设置，避免用户没动它也把题号口径悄悄改掉 */
+  initialNumbering?: SurveyNumbering;
   onDone: (surveyKey: string) => void;
   onCancel?: () => void;
 }
@@ -20,12 +22,15 @@ const IDENTITY_PRESETS: SurveyIdentityField[] = [
   { id: 'tenure', label: '司龄', required: false, options: ['1 年以内', '1-3 年', '3-5 年', '5-10 年', '10 年以上'] },
 ];
 
-export default function ImportWizard({ projectId, mode = 'create', surveyKey, onDone, onCancel }: Props) {
+export default function ImportWizard({
+  projectId, mode = 'create', surveyKey, initialNumbering, onDone, onCancel,
+}: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [title, setTitle] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [deadline, setDeadline] = useState('');
+  const [numbering, setNumbering] = useState<SurveyNumbering>(initialNumbering || 'sequential');
   const [identityIds, setIdentityIds] = useState<string[]>(['department']);
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -64,7 +69,7 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
     setError(null);
     let createdKey = '';
     try {
-      const payload = { ...preview, title: title.trim() };
+      const payload = { ...preview, title: title.trim(), numbering };
       let key = surveyKey || '';
 
       // 只在真的没有问卷 key 时才新建。空问卷（还没导入题目）也有 key，
@@ -239,6 +244,28 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
             )}
           </div>
         )}
+
+        {/* Word 里的 A1/A2 是作者分类用的，受访者未必需要看到 */}
+        <div className="mt-5 space-y-2 border-t border-gray-100 pt-4">
+          <span className="block text-xs text-gray-500">填写页题号</span>
+          <div className="grid sm:grid-cols-2 gap-2">
+            <ModeCard
+              active={numbering === 'sequential'}
+              onClick={() => setNumbering('sequential')}
+              title="连续编号"
+              desc="显示 1、2、3…，不露 A1/A2 这类内部编号"
+            />
+            <ModeCard
+              active={numbering === 'original'}
+              onClick={() => setNumbering('original')}
+              title="保留原题号"
+              desc="显示 Word 里的 A1、A2、F9a，方便和底稿逐条对照"
+            />
+          </div>
+          <p className="text-xs text-gray-400 leading-relaxed">
+            只影响填写页怎么编号。题目 id 不变，分支条件、量表和已收作答都不受影响，之后也能在题目编辑器里改。
+          </p>
+        </div>
       </div>
 
       {preview.warnings.length > 0 && (

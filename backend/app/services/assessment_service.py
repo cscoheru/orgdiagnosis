@@ -595,7 +595,7 @@ def list_surveys(project_id: str) -> list[dict]:
 # 发布后再改只影响后续作答；已提交的 response 保留提交时的 survey_version。
 SURVEY_UPDATABLE_FIELDS = (
     "title", "description", "anonymous", "deadline", "template",
-    "questions", "sections", "scoring_model",
+    "questions", "sections", "scoring_model", "numbering",
     "share_token", "collect_identity", "send_config",
     "source_docx", "import_warnings",
 )
@@ -607,6 +607,11 @@ def update_survey(key: str, updates: dict) -> dict:
     if not existing:
         raise ValueError(f"Survey {key} not found")
     props = existing.get("properties", {})
+    # 这里写库绕过了 ObjectService 的元模型校验，枚举值得自己挡。
+    # 挡在写入端而不是渲染端：填写页拿到一个不认识的 numbering 只会静默按连续编号渲染，
+    # 用户以为设置生效了，其实没有。
+    if "numbering" in updates and updates["numbering"] not in ("sequential", "original"):
+        raise ValueError(f"题号显示方式只能是 sequential 或 original，收到 {updates['numbering']!r}")
     for k in SURVEY_UPDATABLE_FIELDS:
         if k in updates:
             props[k] = updates[k]
@@ -659,12 +664,32 @@ def close_survey(key: str) -> dict:
 
 
 def delete_survey(key: str) -> bool:
+    """删除问卷。判据是「有没有收到作答」，不是状态。
+
+    原来的判据只看 status == draft，后果是误点发布之后再也删不掉：status 不在
+    SURVEY_UPDATABLE_FIELDS 里，PATCH 改不回去，只能在列表里留一条死问卷。
+    而真正不可逆的是已收的作答 —— 那份数据删了就真没了，问卷本身可以重建。
+    所以：零作答一律可删（含已发布、已关闭），有作答一律不删，提示改成「关闭」。
+    """
     svc = _get_svc()
     existing = svc.get_object(key)
     if not existing:
         return False
-    if existing.get("properties", {}).get("status") != "draft":
-        raise ValueError("Only draft surveys can be deleted")
+    # 这个接口的 key 来自路径，可以是任何对象的 _key。不校验类型的话，
+    # 传一份作答的 key 进来就会把作答硬删掉（作答没有 list_responses 命中，
+    # 「有作答不许删」的守卫根本不会触发）。类型校验是这里唯一的边界。
+    if existing.get("model_key") != "Assessment_Survey":
+        raise ValueError("该对象不是问卷，不能通过问卷接口删除")
+    responses = list_responses(key)
+    if responses:
+        raise ValueError(
+            f"该问卷已有 {len(responses)} 份作答，不能删除；"
+            "如需停止收集请用「关闭问卷」，已有数据会保留"
+        )
+    # 名单没有作答就只是待发出的链接，问卷删掉后这些 token 指向不存在的问卷，
+    # 留着只会在库里堆死行。一并清掉。
+    for participant in list_participants(key):
+        svc.delete_object(participant["_key"])
     svc.delete_object(key)
     return True
 

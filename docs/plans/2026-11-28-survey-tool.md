@@ -354,6 +354,50 @@ fetch PublicSurveyData
 - **删除提示**：编辑器删题（含抬头）明确提示会让已收作答变成"旧版本"被排除统计。
 
 
+### 删除口径与题号显示（2026-11-28 第二轮）
+
+**一、已发布问卷零作答可删**
+
+原 `delete_survey` 只看 `status == draft`。后果是误点发布之后再也删不掉：`status` 不在 `SURVEY_UPDATABLE_FIELDS` 里，PATCH 改不回去，列表里只能留一条死问卷（验证时清理测试问卷就卡在这里）。
+
+改成以「有没有收到作答」为判据：
+
+- 零作答一律可删，含已发布、已关闭；
+- 有作答一律不删，报错文案指向「关闭问卷」，数据保留；
+- 删问卷时一并删掉它的参与者：零作答的名单只是待发出的链接，问卷没了这些 token 永远指向 404，留着只是库里的死行。按 `survey_id` 精确过滤，不碰别的问卷。
+
+前端 `SurveyList` 的删除按钮不再只对草稿显示；有作答时后端拒绝，前端弹后端返回的原因。
+
+**二、题号显示方式（`numbering`）**
+
+Word 底稿里的 `A1`/`A2`/`F9a` 是作者分类用的。原实现在填写页**同时**显示 id 徽标和连续序号，等于两种编号都露给受访者。改为问卷级显式设置：
+
+- `sequential`（默认）：填写页只显示连续编号 `1. 2. 3.`，不露内部 id；
+- `original`：填写页只显示原题号 `A1`/`F9a`，不再叠加序号。
+
+三个关键点：
+
+1. **只影响显示，不动数据。** 题目 `id` 是分支条件、量表维度、作答记录的索引键，删掉它等于把已收作答变成孤儿。落成 `Assessment_Survey.numbering` 字段（元模型 enum，默认 `sequential`）。
+2. **导入时询问。** 导入向导预览页给「连续编号 / 保留原题号」二选一，随 payload 写入；重新导入时沿用当前值（`initialNumbering`），避免用户没动它也把口径改回默认。
+3. **之后能改。** 题目编辑器顶部有同一个开关，走 `PATCH /surveys/{key}`；写失败会回滚界面状态并报错，不能显示成已生效。
+
+校验放在写入端（`update_survey` 和 `apply_docx_import` 各挡一次）：枚举值非法时报一句人话，而不是让填写页拿到不认识的值后静默按连续编号渲染。
+
+**三、审查后的修正**
+
+| 编号 | 问题 | 修法 |
+|------|------|------|
+| P1 | 删掉 `status != draft` 守卫后，`DELETE /surveys/{response_key}` 能硬删一份作答（作答没有 `list_responses` 命中，守卫不会触发） | `delete_survey` 先校验 `model_key == "Assessment_Survey"`，非问卷直接 400 |
+| P2 | 署名链接页 `app/survey/[invite_token]/page.tsx` 逐字段白名单映射丢了 `numbering`，永远连续编号 | 改成 `...data.survey` 整体展开 + 类型补字段；白名单漏字段会静默失效，这种写法不会再犯 |
+| P2 | 连续编号在每个 section 重置，出现重复题号 | 编号提到表单级 `useMemo`，基于整份 `active` 列表算，抬头与被隐藏题不占号 |
+| P2 | `QuestionEditor` 的 `numbering` 存在组件本地 state，切子页签重挂载后读回旧值 | 加 `onNumberingSaved`，写库成功后让父级 `refresh()` |
+| P3 | 题号开关连点两次会发出两个绝对赋值的 PATCH，后到的胜出，界面与库可能不一致 | `numberingSaving` 守卫 + 按钮 `disabled` |
+| P3 | `apiFetch` 丢弃后端 `detail`，删除有作答的问卷只弹 "API error: 400 Bad Request" | 抽出 `lib/api/http-error.ts` 的 `readApiError`，`assessment-api` 与 `survey-tools-api` 共用 |
+
+**已知限制（不假装原子）**：`delete_survey` 是 check-then-delete，与并发提交之间存在窗口——校验完「零作答」之后、真正删除之前，如果有人在填答页提交，会删掉问卷而作答变孤儿。这个代码库整体没有事务，为这一处引入事务并不现实。判据本身（收到作答即拒删）是对的，窗口极窄，记录在案而不修复。
+
+**验证**：后端问卷相关 `pytest -k survey` **103 passed**（删除类 +10：草稿/已发布/已关闭零作答可删、已提交与进行中作答拒删、非问卷 key 拒删、删问卷只删本问卷名单；`numbering` +3：`update_survey` 与 `apply_docx_import` 各挡非法值、导入持久化且题目 id 不变）；`tsc` 源码 0 报错（14 条全在 `tests/unit/` 历史文件）；`eslint` 对改动组件 0 error（`lib/api/assessment-api.ts` 的 6 条 `any` 是既有问题，不在本次改动行）。
+
 ### 验证口径
 
 - 后端：5 个测试文件共 **93 passed**（0.73s）——原 52 + `test_survey_hardening.py` 41 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、纯文本链接清单、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单、题组抬头不计入必答与完成度、真正缺选项的题仍被发布门禁拦下、`A1`/`A10` 不被前缀规则误判、`template` 改不动门禁、畸形 sections 不 500）。全部 DB-free，用 FakeSvc 替身。

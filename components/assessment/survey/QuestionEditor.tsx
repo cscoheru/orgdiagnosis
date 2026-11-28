@@ -1,14 +1,18 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { updateSurvey } from '@/lib/api/assessment-api';
 import { updateQuestions } from '@/lib/api/survey-tools-api';
-import type { QuestionType, SurveyQuestion, SurveySection } from '@/types/survey';
+import type { QuestionType, SurveyNumbering, SurveyQuestion, SurveySection } from '@/types/survey';
 
 interface Props {
   surveyKey: string;
   questions: SurveyQuestion[];
   sections: SurveySection[];
+  numbering?: SurveyNumbering;
   onSaved: (questions: SurveyQuestion[], sections: SurveySection[]) => void;
+  /** 题号设置写库成功后通知父级重新拉取，否则切换页签重挂载会读回旧值 */
+  onNumberingSaved?: () => void;
 }
 
 const TYPE_LABELS: Record<QuestionType, string> = {
@@ -31,12 +35,42 @@ function nextOptionValue(prefix: string, taken: Set<string>): string {
   return `${prefix}${i}`;
 }
 
-export default function QuestionEditor({ surveyKey, questions, sections, onSaved }: Props) {
+export default function QuestionEditor({
+  surveyKey, questions, sections, numbering: initialNumbering = 'sequential',
+  onSaved, onNumberingSaved,
+}: Props) {
   const [draft, setDraft] = useState<SurveyQuestion[]>(questions);
   const [sectionDraft, setSectionDraft] = useState<SurveySection[]>(sections);
   const [openId, setOpenId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [numbering, setNumbering] = useState<SurveyNumbering>(initialNumbering);
+  const [numberingSaving, setNumberingSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const changeNumbering = async (next: SurveyNumbering) => {
+    // 连点两下时两个 PATCH 会各自绝对赋值，谁后到谁算，界面和库里就可能对不上
+    if (next === numbering || numberingSaving) return;
+    const previous = numbering;
+    setNumbering(next);
+    setNumberingSaving(true);
+    setMessage(null);
+    try {
+      await updateSurvey(surveyKey, { numbering: next });
+      setMessage({
+        kind: 'ok',
+        text: next === 'original'
+          ? '已改为保留原题号：填写页会显示 A1、A2、F9a'
+          : '已改为连续编号：填写页会显示 1、2、3…',
+      });
+      onNumberingSaved?.();
+    } catch (e) {
+      // 没写进库就不能让界面显示成已生效
+      setNumbering(previous);
+      setMessage({ kind: 'error', text: e instanceof Error ? e.message : '题号设置保存失败' });
+    } finally {
+      setNumberingSaving(false);
+    }
+  };
 
   const grouped = useMemo(() => {
     const buckets = new Map<string, SurveyQuestion[]>();
@@ -128,6 +162,28 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
           {message.text}
         </div>
       )}
+
+      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+        <span>填写页题号</span>
+        <div className="flex gap-0.5 bg-gray-100 p-0.5 rounded-md">
+          {(['sequential', 'original'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => changeNumbering(value)}
+              disabled={numberingSaving}
+              className={`px-2 py-1 rounded transition-colors disabled:opacity-50 ${
+                numbering === value ? 'bg-white shadow text-gray-800 font-medium' : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              {value === 'sequential' ? '连续编号 1、2、3' : '保留原题号 A1、A2'}
+            </button>
+          ))}
+        </div>
+        <span className="text-gray-400">
+          只影响填写页显示；题目 id、分支条件和已收作答都不变
+        </span>
+      </div>
 
       {blocks.map(({ section, items }) => (
         <div key={section?.id || 'unsectioned'} className="bg-white border border-gray-200 rounded-xl p-4">

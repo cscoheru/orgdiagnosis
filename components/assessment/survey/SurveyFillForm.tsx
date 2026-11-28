@@ -6,6 +6,7 @@ import { completion, groupBySection, missingRequired, visibleQuestions } from '.
 import type {
   SurveyAnswers,
   SurveyIdentityField,
+  SurveyNumbering,
   SurveyQuestion,
   SurveySection,
 } from '@/types/survey';
@@ -16,6 +17,8 @@ interface Props {
   deadline?: string | null;
   sections: SurveySection[];
   questions: SurveyQuestion[];
+  /** 题号口径：sequential=本卷连续编号，original=保留导入时的 A1/F9a */
+  numbering?: SurveyNumbering;
   identityFields?: SurveyIdentityField[];
   initialAnswers?: SurveyAnswers;
   initialIdentity?: Record<string, string>;
@@ -25,9 +28,10 @@ interface Props {
 }
 
 export default function SurveyFillForm({
-  title, description, deadline, sections, questions,
+  title, description, deadline, sections, questions, numbering = 'sequential',
   identityFields = [], initialAnswers, initialIdentity, draftKey, onSubmit, onDraft,
 }: Props) {
+  const showOriginalNumber = numbering === 'original';
   const [answers, setAnswers] = useState<SurveyAnswers>(() => {
     if (initialAnswers && Object.keys(initialAnswers).length > 0) return initialAnswers;
     if (!draftKey || typeof window === 'undefined') return {};
@@ -78,6 +82,17 @@ export default function SurveyFillForm({
   const missingIdentityIds = new Set(missingIdentity.map((field) => field.id));
   const progress = total > 0 ? answered / total : 0;
   const blocks = groupBySection(active, sections);
+  // 题号在整份问卷里连续：分节各自从 1 开始会出现重复题号，「第 3 题」不再唯一。
+  // 抬头不占号；被条件隐藏的题也不占号，编号随可见题顺延（与进度条同一口径）。
+  const numberById = useMemo(() => {
+    const map = new Map<string, number>();
+    if (showOriginalNumber) return map;
+    let shown = 0;
+    for (const q of active) {
+      if (!q.is_group_heading) map.set(q.id, (shown += 1));
+    }
+    return map;
+  }, [active, showOriginalNumber]);
 
   const setAnswer = (qid: string, value: SurveyAnswers[string]) => {
     setAnswers((prev) => ({ ...prev, [qid]: value }));
@@ -144,34 +159,32 @@ export default function SurveyFillForm({
                 )}
               </div>
             )}
-            {(() => {
-              // 抬头不占题号，否则抬头之后的题会跳号（F9 标题后直接跳到 5）
-              const numberById = new Map<string, number>();
-              let shown = 0;
-              for (const q of blockQuestions) {
-                if (!q.is_group_heading) numberById.set(q.id, (shown += 1));
-              }
-              return blockQuestions.map((q) =>
-                // 题组抬头：渲染成分段标题，不给填答控件（它没有选项，也没有答案）
-                q.is_group_heading ? (
+            {blockQuestions.map((q) => {
+              // 题组抬头：渲染成分段标题，不给填答控件（它没有选项，也没有答案）
+              if (q.is_group_heading) {
+                return (
                   <div key={q.id} className="pt-4">
                     <h3 className="text-sm font-semibold text-gray-900">{q.title}</h3>
                     {q.description && (
                       <p className="text-xs text-gray-500 mt-1 whitespace-pre-line">{q.description}</p>
                     )}
                   </div>
-                ) : (
-                  <QuestionRenderer
-                    key={q.id}
-                    question={q}
-                    index={numberById.get(q.id) ?? 0}
-                    value={answers[q.id]}
-                    error={touchedSubmit && missingIds.has(q.id)}
-                    onChange={(value) => setAnswer(q.id, value)}
-                  />
-                ),
+                );
+              }
+              const n = numberById.get(q.id);
+              return (
+                <QuestionRenderer
+                  key={q.id}
+                  question={q}
+                  // 原题号模式下不编号，题号就是题目自带的 id（由 showIdBadge 渲染）
+                  numberLabel={n === undefined ? undefined : String(n)}
+                  showIdBadge={showOriginalNumber}
+                  value={answers[q.id]}
+                  error={touchedSubmit && missingIds.has(q.id)}
+                  onChange={(value) => setAnswer(q.id, value)}
+                />
               );
-            })()}
+            })}
           </section>
         ))}
 

@@ -63,6 +63,7 @@ export default function AnonymousSurveyPage() {
       title={data.survey.title}
       description={data.survey.description}
       deadline={data.survey.deadline}
+      numbering={data.survey.numbering}
       sections={data.sections}
       questions={data.questions}
       identityFields={data.collect_identity}

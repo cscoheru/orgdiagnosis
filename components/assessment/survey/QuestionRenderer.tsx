@@ -6,11 +6,16 @@ interface Props {
   question: SurveyQuestion;
   value: AnswerValue | undefined;
   onChange: (value: AnswerValue) => void;
-  index?: number;
+  /** 连续编号模式下显示「12.」；原题号模式留空，改由 id 徽标承担 */
+  numberLabel?: string;
+  /** 原题号模式（A1/F9a）才显示内部 id；默认不露给填答人 */
+  showIdBadge?: boolean;
   error?: boolean;
 }
 
-export default function QuestionRenderer({ question, value, onChange, index, error }: Props) {
+export default function QuestionRenderer({
+  question, value, onChange, numberLabel, showIdBadge = false, error,
+}: Props) {
   const type = question.type;
 
   return (
@@ -21,9 +26,11 @@ export default function QuestionRenderer({ question, value, onChange, index, err
       }`}
     >
       <div className="flex items-start gap-2 mb-3">
-        <span className="text-xs font-mono text-gray-400 mt-0.5 flex-shrink-0">{question.id}</span>
+        {showIdBadge && (
+          <span className="text-xs font-mono text-gray-400 mt-0.5 flex-shrink-0">{question.id}</span>
+        )}
         <h3 className="text-sm font-semibold text-gray-800 leading-relaxed">
-          {index !== undefined && <span className="text-gray-400 mr-1">{index}.</span>}
+          {numberLabel && <span className="text-gray-400 mr-1">{numberLabel}.</span>}
           {question.title}
           {question.required && <span className="text-[#B23A2E] ml-1">*</span>}
         </h3>

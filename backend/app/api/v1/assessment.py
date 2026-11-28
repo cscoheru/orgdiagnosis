@@ -550,7 +550,9 @@ def api_update_survey(key: str, data: dict):
         obj = update_survey(key, data)
         return {"survey": obj}
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        # 只有「问卷不存在」是 404，其余是参数问题
+        code = 404 if "not found" in str(e) else 400
+        raise HTTPException(code, str(e)) from e
 
 
 @router.delete("/assessment/surveys/{key}", summary="删除问卷")
@@ -677,6 +679,8 @@ def api_public_get_survey(invite_token: str):
             "template": survey_props["template"],
             "anonymous": bool(survey_props.get("anonymous")),
             "deadline": survey_props.get("deadline"),
+            # 老问卷没有这个字段：默认连续编号，不能因为缺字段就让填写页报错
+            "numbering": survey_props.get("numbering") or "sequential",
         },
         "participant": {
             "name": participant["properties"]["name"],

@@ -17,14 +17,16 @@ from app.services.assessment_service import (  # noqa: E402
     _iter_objects,
     close_survey,
     create_or_update_response,
+    delete_survey,
     get_participant_by_token,
     list_participants,
     publish_survey,
+    update_survey,
 )
 from app.middleware.auth import is_public_path  # noqa: E402
 from app.services.survey.docx_parser import parse_docx  # noqa: E402
 from app.services.survey.exporter import to_csv, to_text, to_xlsx  # noqa: E402
-from app.services.survey.ops import check_questionnaire  # noqa: E402
+from app.services.survey.ops import apply_docx_import, check_questionnaire  # noqa: E402
 from app.services.survey.question_types import completion, validate_answers  # noqa: E402
 from app.services.survey.roster import _bounded_rows, parse_roster  # noqa: E402
 from app.services.survey.scoring import score_response  # noqa: E402
@@ -45,6 +47,9 @@ class FakeSvc:
 
     def get_object(self, key):
         return self.store.get(key)
+
+    def delete_object(self, key):
+        return self.store.pop(key, None) is not None
 
     def create_object(self, data):
         key = f"new_{len(self.store)}"
@@ -438,3 +443,104 @@ def test_scale_generator_skips_heading_matrix():
     ]
     scale = generate_scale(questions, [{"id": "sec_A", "title": "激励"}])
     assert all("A1" not in dim["questions"] for dim in scale["dimensions"])
+
+
+# ---------------------------------------------------------------------------
+# 删除问卷：判据是「有没有作答」，不是 status
+# ---------------------------------------------------------------------------
+
+def test_delete_draft_survey(install):
+    fake = install(FakeSvc([_obj("s1", "Assessment_Survey", status="draft")]))
+    assert delete_survey("s1") is True
+    assert "s1" not in fake.store
+
+
+def test_delete_published_survey_without_responses(install):
+    """误点发布后必须能撤回：status 改不回去，删除是唯一的退路。"""
+    fake = install(FakeSvc([_obj("s1", "Assessment_Survey", status="published")]))
+    assert delete_survey("s1") is True
+    assert "s1" not in fake.store
+
+
+def test_delete_closed_survey_without_responses(install):
+    fake = install(FakeSvc([_obj("s1", "Assessment_Survey", status="closed")]))
+    assert delete_survey("s1") is True
+    assert "s1" not in fake.store
+
+
+def test_delete_survey_with_responses_rejected(install):
+    install(FakeSvc([
+        _obj("s1", "Assessment_Survey", status="published"),
+        _obj("r1", "Assessment_Response", survey_id="s1", status="submitted", answers={"A1": "1"}),
+    ]))
+    with pytest.raises(ValueError, match="1 份作答"):
+        delete_survey("s1")
+
+
+def test_delete_survey_with_in_progress_response_rejected(install):
+    """没提交也算「在填」：删掉等于让填答人手里的链接当场失效。
+
+    删除判据是「有没有收到作答」而不是「有没有提交」，这一条锁的是判据本身。
+    """
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", status="published"),
+        _obj("r1", "Assessment_Response", survey_id="s1", status="in_progress", answers={"A1": "1"}),
+    ]))
+    with pytest.raises(ValueError, match="1 份作答"):
+        delete_survey("s1")
+    assert "s1" in fake.store
+
+
+def test_delete_survey_rejects_non_survey_key(install):
+    """接口 key 来自路径，可以是任何对象的 _key。
+
+    不校验类型的话，传一份作答的 key 进来就会绕过「有作答不许删」的守卫，把作答硬删掉。
+    """
+    fake = install(FakeSvc([
+        _obj("r1", "Assessment_Response", survey_id="s1", status="submitted", answers={"A1": "1"}),
+    ]))
+    with pytest.raises(ValueError, match="不是问卷"):
+        delete_survey("r1")
+    assert "r1" in fake.store, "作答不能被问卷接口删掉"
+
+
+def test_delete_survey_removes_its_roster(install):
+    """零作答的名单只是待发出的链接，问卷删了它们就永远指向 404。"""
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", status="published"),
+        _obj("p1", "Assessment_Participant", survey_id="s1", invite_token="t1"),
+        _obj("p2", "Assessment_Participant", survey_id="s1", invite_token="t2"),
+        _obj("p3", "Assessment_Participant", survey_id="other", invite_token="t3"),
+    ]))
+    assert delete_survey("s1") is True
+    assert "p1" not in fake.store and "p2" not in fake.store
+    assert "p3" in fake.store, "别的问卷的名单不能被一起删掉"
+
+
+# ---------------------------------------------------------------------------
+# 题号显示方式：只影响排版，绝不动题目 id
+# ---------------------------------------------------------------------------
+
+def test_update_survey_rejects_unknown_numbering(install):
+    install(FakeSvc([_obj("s1", "Assessment_Survey", status="draft")]))
+    with pytest.raises(ValueError, match="sequential"):
+        update_survey("s1", {"numbering": "roman"})
+
+
+def _minimal_import_payload(**extra) -> dict:
+    return {"questions": [_single("A1")], "sections": [], "title": "题号测试", **extra}
+
+
+def test_import_persists_numbering(install):
+    fake = install(FakeSvc([_obj("s1", "Assessment_Survey", status="draft", template="custom")]))
+    apply_docx_import("s1", _minimal_import_payload(numbering="original"))
+    props = fake.store["s1"]["properties"]
+    assert props["numbering"] == "original"
+    # 题号只是显示口径：题目 id 一个都不能变，否则条件跳转和已有作答全断
+    assert [q["id"] for q in props["questions"]] == ["A1"]
+
+
+def test_import_rejects_bad_numbering(install):
+    install(FakeSvc([_obj("s1", "Assessment_Survey", status="draft", template="custom")]))
+    with pytest.raises(ValueError, match="sequential"):
+        apply_docx_import("s1", _minimal_import_payload(numbering="roman"))

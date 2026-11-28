@@ -9,29 +9,16 @@ import type {
   SurveyQuestion,
   SurveySection,
 } from '@/types/survey';
+import { readApiError } from './http-error';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
-/** 统一解析错误：FastAPI 的 HTTPException 把原因放在 detail 里，要透给用户。 */
-async function readError(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    const detail = body?.detail ?? body?.error;
-    if (typeof detail === 'string') return detail;
-    if (Array.isArray(detail)) {
-      return detail.map((d: { msg?: string }) => d.msg || JSON.stringify(d)).join('；');
-    }
-    if (detail) return JSON.stringify(detail);
-  } catch { /* 非 JSON 响应 */ }
-  return `请求失败（${res.status}）`;
-}
 
 async function jsonFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
-  if (!res.ok) throw new Error(await readError(res));
+  if (!res.ok) throw new Error(await readApiError(res));
   return res.json() as Promise<T>;
 }
 
@@ -40,7 +27,7 @@ async function uploadFetch<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append('file', file);
   const res = await fetch(`${API_BASE}${path}`, { method: 'POST', body: form });
-  if (!res.ok) throw new Error(await readError(res));
+  if (!res.ok) throw new Error(await readApiError(res));
   return res.json() as Promise<T>;
 }
 
@@ -106,7 +93,7 @@ export async function downloadTracking(key: string, fmt: 'xlsx' | 'csv' | 'txt',
   const params = new URLSearchParams({ fmt });
   if (baseUrl) params.set('base_url', baseUrl);
   const res = await fetch(`${API_BASE}/api/v1/assessment/surveys/${key}/participants/export?${params}`);
-  if (!res.ok) throw new Error(await readError(res));
+  if (!res.ok) throw new Error(await readApiError(res));
 
   const disposition = res.headers.get('Content-Disposition') || '';
   const match = disposition.match(/filename\*=UTF-8''([^;]+)/);

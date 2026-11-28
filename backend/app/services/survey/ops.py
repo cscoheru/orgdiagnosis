@@ -58,6 +58,13 @@ def apply_docx_import(survey_key: str, payload: dict) -> dict:
         updates["description"] = payload["intro"] if isinstance(payload["intro"], str) else "\n".join(payload["intro"])
     if payload.get("source_docx"):
         updates["source_docx"] = payload["source_docx"]
+    # 题号显示方式：只影响填写页怎么编号，题目 id 一律不动。
+    # 非法值不写库 —— 元模型的 enum 会拦，但这里先给一句人话，免得报错难懂。
+    numbering = payload.get("numbering")
+    if numbering is not None:
+        if numbering not in ("sequential", "original"):
+            raise ValueError(f"题号显示方式只能是 sequential 或 original，收到 {numbering!r}")
+        updates["numbering"] = numbering
 
     survey = update_survey(survey_key, updates)
     return {

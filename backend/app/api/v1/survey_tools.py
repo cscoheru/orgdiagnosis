@@ -258,6 +258,7 @@ def api_anonymous_get(share_token: str):
             "description": props.get("description", ""),
             "anonymous": True,
             "deadline": props.get("deadline"),
+            "numbering": props.get("numbering") or "sequential",
         },
         "sections": props.get("sections") or [],
         "questions": props.get("questions") or [],

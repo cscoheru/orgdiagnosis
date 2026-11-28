@@ -134,6 +134,8 @@ export interface Survey {
     questions?: SurveyQuestion[];
     sections?: SurveySection[];
     scoring_model?: import('./survey').ScoringModel;
+    /** 填写页题号口径（只影响显示，题目 id 不变） */
+    numbering?: import('./survey').SurveyNumbering;
     share_token?: string;
     collect_identity?: SurveyIdentityField[];
     send_config?: {
@@ -206,6 +208,8 @@ export interface PublicSurveyData {
     template: string;
     anonymous?: boolean;
     deadline?: string | null;
+    /** 填写页题号口径（只影响显示） */
+    numbering?: import('./survey').SurveyNumbering;
   };
   participant: {
     name: string;

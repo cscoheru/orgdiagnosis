@@ -33,7 +33,10 @@ export default function SurveyList({ surveys, onRefresh, onSelect, onCreateClick
       if (action === 'publish') await publishSurvey(key);
       else if (action === 'close') await closeSurvey(key);
       else if (action === 'delete') {
-        if (!confirm('确定删除此问卷？')) { setActionKey(null); return; }
+        if (!confirm('确定删除此问卷？已收到作答的问卷不能删除，需要先「关闭」保留数据。')) {
+          setActionKey(null);
+          return;
+        }
         await deleteSurvey(key);
       }
       onRefresh();
@@ -115,15 +118,15 @@ export default function SurveyList({ surveys, onRefresh, onSelect, onCreateClick
                     {busy ? '...' : '关闭'}
                   </button>
                 )}
-                {p.status === 'draft' && (
-                  <button
-                    onClick={() => handleAction(s._key, 'delete')}
-                    disabled={busy}
-                    className="px-3 py-1 text-xs text-red-600 bg-red-50 rounded-lg hover:bg-red-100 disabled:opacity-50"
-                  >
-                    删除
-                  </button>
-                )}
+                {/* 删除的判据是「有没有收到作答」，不是状态：误点发布后也要能撤回。
+                    有作答的问卷后端会拒，并提示改用「关闭」。 */}
+                <button
+                  onClick={() => handleAction(s._key, 'delete')}
+                  disabled={busy}
+                  className="px-3 py-1 text-xs text-red-600 bg-red-50 rounded-lg hover:bg-red-100 disabled:opacity-50"
+                >
+                  删除
+                </button>
               </div>
             </div>
           </div>

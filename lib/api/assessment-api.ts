@@ -10,6 +10,7 @@ import type {
   SurveyStats,
   PublicSurveyData,
 } from '@/types/assessment';
+import { readApiError } from './http-error';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -18,7 +19,9 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
-  if (!res.ok) throw new Error(`API error: ${res.status} ${res.statusText}`);
+  // 后端把可操作的原因放在 detail 里（例如「已有 12 份作答，不能删除」），
+  // 只报 "400 Bad Request" 等于把用户该做的下一步吞掉了。
+  if (!res.ok) throw new Error(await readApiError(res));
   return res.json();
 }
 
@@ -146,7 +149,7 @@ export async function getSurveyDetail(key: string) {
 
 export async function updateSurvey(key: string, updates: Partial<Pick<Survey['properties'],
   'title' | 'description' | 'anonymous' | 'deadline' | 'template' |
-  'collect_identity' | 'send_config' | 'questions' | 'sections' | 'scoring_model'
+  'collect_identity' | 'send_config' | 'questions' | 'sections' | 'scoring_model' | 'numbering'
 >>) {
   return apiFetch<{ survey: Survey }>(`/api/v1/assessment/surveys/${key}`, {
     method: 'PATCH',

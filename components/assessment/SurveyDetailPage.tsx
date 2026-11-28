@@ -225,6 +225,7 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
               projectId={projectId || p.project_id}
               mode={hasQuestions ? 'reimport' : 'create'}
               surveyKey={surveyId}
+              initialNumbering={p.numbering}
               onDone={async () => { setReimporting(false); await refresh(); }}
               onCancel={hasQuestions ? () => setReimporting(false) : undefined}
             />
@@ -279,7 +280,9 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
                       surveyKey={surveyId}
                       questions={p.questions || []}
                       sections={p.sections || []}
+                      numbering={p.numbering}
                       onSaved={() => refresh()}
+                      onNumberingSaved={() => refresh()}
                     />
                   ) : p.scoring_model ? (
                     <ScaleEditor

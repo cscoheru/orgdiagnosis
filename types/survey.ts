@@ -132,12 +132,19 @@ export interface ImportPreview {
   source_docx: string;
 }
 
+/**
+ * 填写页题号口径。只影响显示：题目 id（A1/F9a）是条件跳转、量表维度、
+ * 作答记录的锚点，任何情况下都不随这个设置改变。
+ */
+export type SurveyNumbering = 'sequential' | 'original';
+
 export interface GenericPublicSurvey {
   survey: {
     title: string;
     description: string;
     anonymous: boolean;
     deadline: string | null;
+    numbering?: SurveyNumbering;
   };
   sections: SurveySection[];
   questions: SurveyQuestion[];

@@ -41,7 +41,9 @@ export default function PublicSurveyPage() {
         if (data.survey.template !== 'opi') {
           setGenericData({
             survey: {
-              title: data.survey.title,
+              // 整体展开而不是逐字段列举：白名单漏一个字段（这里就漏过 numbering），
+              // 设置就静默失效，而类型系统也不会报错。
+              ...data.survey,
               description: data.survey.description || '',
               anonymous: Boolean(data.survey.anonymous),
               deadline: data.survey.deadline ?? null,
@@ -210,6 +212,7 @@ export default function PublicSurveyPage() {
         title={genericData.survey.title}
         description={genericData.survey.description}
         deadline={genericData.survey.deadline}
+        numbering={genericData.survey.numbering}
         sections={genericData.sections}
         questions={genericData.questions}
         identityFields={genericData.collect_identity}
