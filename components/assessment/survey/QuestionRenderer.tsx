@@ -29,7 +29,7 @@ export default function QuestionRenderer({
   return (
     <div
       id={`q-${question.id}`}
-      className={`bg-white rounded-2xl shadow-sm p-4 border-2 transition-colors ${
+      className={`bg-white rounded-2xl shadow-sm p-3 border-2 transition-colors ${
         error ? 'border-[#B23A2E]' : 'border-transparent'
       }`}
     >
@@ -283,7 +283,7 @@ function MatrixGrid({
   return (
     <div>
       {columns.length > 0 && (
-        <div className="flex flex-wrap gap-x-2 gap-y-0.5 mb-2">
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5 mb-1">
           {columns.map((col, index) => (
             <span key={col.value} className="text-[10px] leading-[14px] text-gray-500">
               <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded bg-gray-100 text-gray-500 text-[9px] mr-0.5">

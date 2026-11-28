@@ -233,25 +233,24 @@ export default function SurveyFillForm({
               style={{ width: `${Math.round(progress * 100)}%` }}
             />
           </div>
-          <div className="flex items-center justify-between mt-1">
-            <span className="text-[11px] text-gray-400">
-              已答 {answered}/{total} 题
-              {deadline ? ` · 截止 ${deadline}` : ''}
-            </span>
-          </div>
           {description && safeStep === 0 && (
-            <details className="mt-1.5">
-              <summary className="text-[11px] text-gray-500 cursor-pointer select-none">问卷说明</summary>
+            <details className="mt-1">
+              <summary className="text-[11px] text-gray-500 cursor-pointer select-none">
+                问卷说明{deadline ? ` · 截止 ${deadline}` : ''}
+              </summary>
               <p className="text-sm text-gray-600 mt-1 whitespace-pre-line leading-relaxed">
                 {description}
               </p>
             </details>
           )}
+          {!description && deadline && safeStep === 0 && (
+            <p className="text-[11px] text-gray-400 mt-1">截止 {deadline}</p>
+          )}
         </div>
       </header>
 
       {/* 题目区：一屏一题。题干与全部选项都在这块里，不做内部滚动。 */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-2 flex flex-col justify-center">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-1 flex flex-col justify-center">
         {error && (
           <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 mb-3">
             {error}
@@ -304,7 +303,7 @@ export default function SurveyFillForm({
         ) : currentQuestion ? (
           <div>
             {meta?.section && (
-              <div className="mb-2">
+              <div className="mb-1">
                 <p className="text-sm font-medium text-gray-500">{meta.section.title}</p>
                 {meta.section.description && (
                   <p className="text-sm text-gray-500 mt-0.5 whitespace-pre-line leading-relaxed">
@@ -314,7 +313,7 @@ export default function SurveyFillForm({
               </div>
             )}
             {meta?.heading && (
-              <div className="mb-2">
+              <div className="mb-1">
                 <p className="text-base font-semibold text-gray-800">{meta.heading.title}</p>
                 {meta.heading.description && (
                   <p className="text-sm text-gray-500 mt-0.5 whitespace-pre-line leading-relaxed">
@@ -342,7 +341,7 @@ export default function SurveyFillForm({
 
       {/* 底部导航：单手可及，避开 iPhone 安全区。 */}
       <footer className="sticky bottom-0 bg-gray-50/95 backdrop-blur border-t border-gray-100">
-        <div className="max-w-2xl mx-auto px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center gap-3">
+        <div className="max-w-2xl mx-auto px-4 py-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center gap-3">
           <button
             type="button"
             onClick={() => goTo(safeStep - 1)}
