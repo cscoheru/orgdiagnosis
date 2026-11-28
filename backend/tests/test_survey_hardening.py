@@ -22,8 +22,10 @@ from app.services.assessment_service import (  # noqa: E402
     publish_survey,
 )
 from app.middleware.auth import is_public_path  # noqa: E402
+from app.services.survey.docx_parser import parse_docx  # noqa: E402
 from app.services.survey.exporter import to_csv, to_text, to_xlsx  # noqa: E402
-from app.services.survey.question_types import completion  # noqa: E402
+from app.services.survey.ops import check_questionnaire  # noqa: E402
+from app.services.survey.question_types import completion, validate_answers  # noqa: E402
 from app.services.survey.roster import _bounded_rows, parse_roster  # noqa: E402
 from app.services.survey.scoring import score_response  # noqa: E402
 from app.services.survey.uploads import ensure_archive_within_limit  # noqa: E402
@@ -308,3 +310,131 @@ def test_admin_paths_still_require_auth():
     assert not is_public_path("/api/v1/assessment/surveys/s1/send/email")
     # 前缀不能靠“public”这个子串命中，必须是完整路径段
     assert not is_public_path("/api/v1/assessment/surveys/s1/publicity")
+
+
+# ---------------------------------------------------------------------------
+# 题组抬头：F9 不是题目，不能把导入/作答卡死
+# ---------------------------------------------------------------------------
+
+def _heading(qid: str = "F9") -> dict:
+    return {"id": qid, "type": "single", "title": "片/战区负责人轮换与归属",
+            "required": False, "is_group_heading": True, "options": []}
+
+
+def _single(qid: str) -> dict:
+    return {"id": qid, "type": "single", "title": qid, "required": True,
+            "options": [{"value": "1", "label": "有"}, {"value": "2", "label": "无"}]}
+
+
+def test_group_heading_passes_structure_check():
+    assert check_questionnaire([_heading(), _single("F9a"), _single("F9b")], []) == []
+
+
+def test_optionless_real_question_still_rejected():
+    broken = {"id": "F10", "type": "single", "title": "没有选项的真题目", "options": []}
+    errors = check_questionnaire([broken], [])
+    assert any("[F10] 缺少选项" in e for e in errors)
+
+
+def test_group_heading_excluded_from_completion():
+    questions = [_heading(), _single("F9a")]
+    # 只答子题：抬头不该拉低完成度
+    assert completion(questions, [], {"F9a": "1"}) == (1, 1)
+
+
+def test_group_heading_never_required_on_submit():
+    errors = validate_answers([_heading(), _single("F9a")], [], {"F9a": "2"})
+    assert errors == []
+
+
+def test_parser_marks_group_heading_not_required():
+    from docx import Document
+
+    doc = Document()
+    for line in [
+        "S　甄别与分层（1 题）",
+        "S1　您的岗位类别：1　片/战区负责人　2　职能",
+        "F　激励与轮换（3 题）",
+        "F9　片/战区负责人轮换与归属",
+        "【片/战区负责人｜单选 + 条件单选｜对应RP3】",
+        "F9a　近五年您是否经历过跨片区轮换：1　没有　2　1 次",
+    ]:
+        doc.add_paragraph(line)
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    parsed = parse_docx(buf.getvalue())
+    by_id = {q["id"]: q for q in parsed.questions}
+    assert by_id["F9"]["is_group_heading"] is True
+    assert by_id["F9"]["required"] is False
+    assert by_id["F9a"]["options"], "F9a 的选项不该被抬头吃掉"
+    assert check_questionnaire(parsed.questions, parsed.sections) == []
+
+
+def test_publish_rejects_broken_custom_structure(install):
+    install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="draft", template="custom",
+        questions=[{"id": "F10", "type": "single", "title": "缺选项", "options": []}],
+        sections=[],
+    )]))
+    with pytest.raises(ValueError, match="缺少选项"):
+        publish_survey("s1")
+
+
+def test_publish_allows_group_heading(install):
+    fake = install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="draft", template="custom",
+        questions=[_heading(), _single("F9a")], sections=[],
+    )]))
+    result = publish_survey("s1")
+    assert result["properties"]["status"] == "published"
+    assert len(fake.writes) == 1
+
+
+def test_publish_gate_is_not_keyed_on_template(install):
+    """template 是可 PATCH 改写的普通字段，不能拿它当门禁开关。"""
+    install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="draft", template="likert",
+        questions=[{"id": "F10", "type": "single", "title": "缺选项", "options": []}],
+        sections=[],
+    )]))
+    with pytest.raises(ValueError, match="缺少选项"):
+        publish_survey("s1")
+
+
+def test_structure_check_rejects_non_list_sections():
+    # 畸形 sections 不能让发布接口 500
+    assert check_questionnaire([_single("A1")], 5) == ["sections 必须是数组"]
+
+
+def test_a1_is_not_a_heading_for_a10():
+    """A1 与 A10 同时存在时，A1 是真题目，不能被前缀规则吞成抬头。"""
+    from docx import Document
+
+    doc = Document()
+    for line in [
+        "A　现行激励（2 题）",
+        "A1　请描述您所在岗位的目标下达方式",
+        "A10　对当前激励方案的满意度：1　满意　2　不满意",
+    ]:
+        doc.add_paragraph(line)
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    parsed = parse_docx(buf.getvalue())
+    by_id = {q["id"]: q for q in parsed.questions}
+    assert by_id["A1"]["is_group_heading"] is False
+    # 缺选项必须留成告警，而不是被静默当成抬头吞掉
+    assert any("A1" in w and "未识别到选项" in w for w in parsed.warnings)
+
+
+def test_scale_generator_skips_heading_matrix():
+    from app.services.survey.scale_generator import generate_scale
+
+    questions = [
+        {"id": "A1", "type": "matrix", "is_group_heading": True, "section_id": "sec_A",
+         "rows": [], "columns": []},
+        _single("A10"),
+    ]
+    scale = generate_scale(questions, [{"id": "sec_A", "title": "激励"}])
+    assert all("A1" not in dim["questions"] for dim in scale["dimensions"])

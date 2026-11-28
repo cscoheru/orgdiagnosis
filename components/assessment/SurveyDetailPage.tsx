@@ -230,17 +230,32 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
             />
           ) : (
             <>
-              <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-3">
-                <p className="text-xs text-gray-500">
-                  {p.source_docx ? `来源：${p.source_docx}` : '通用问卷'}
-                  {p.import_warnings?.length ? ` · 导入时 ${p.import_warnings.length} 处待核对` : ''}
-                </p>
-                <button
-                  onClick={() => setReimporting(true)}
-                  className="text-xs text-gray-500 hover:text-gray-800"
-                >
-                  重新导入 Word
-                </button>
+              <div className="bg-white border border-gray-200 rounded-xl px-4 py-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-gray-500">
+                    {p.source_docx ? `来源：${p.source_docx}` : '通用问卷'}
+                    {p.import_warnings?.length ? ` · 导入时 ${p.import_warnings.length} 处待核对` : ''}
+                  </p>
+                  <button
+                    onClick={() => setReimporting(true)}
+                    className="text-xs text-gray-500 hover:text-gray-800"
+                  >
+                    重新导入 Word
+                  </button>
+                </div>
+                {/* 只给条数等于没给：结构问题降级为告警后，这里是唯一的核对入口 */}
+                {p.import_warnings && p.import_warnings.length > 0 && (
+                  <ul className="mt-2 pt-2 space-y-0.5 border-t border-gray-100">
+                    {p.import_warnings.slice(0, 8).map((w: string, i: number) => (
+                      <li key={i} className="text-xs text-amber-700 leading-relaxed">· {w}</li>
+                    ))}
+                    {p.import_warnings.length > 8 && (
+                      <li className="text-xs text-gray-400">
+                        …另有 {p.import_warnings.length - 8} 条
+                      </li>
+                    )}
+                  </ul>
+                )}
               </div>
               <div className="bg-white border border-gray-200 rounded-xl p-1">
                 <div className="flex gap-1 bg-gray-100 p-1 rounded-lg mb-3">

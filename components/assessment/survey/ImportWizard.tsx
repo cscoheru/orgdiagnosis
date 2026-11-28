@@ -31,6 +31,10 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 题组抬头不是题：页面上报的题数要和填写页、统计口径一致
+  const realQuestionCount = (preview?.questions || []).filter((q) => !q.is_group_heading).length;
+  const headingCount = (preview?.questions || []).filter((q) => q.is_group_heading).length;
+
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.docx')) {
@@ -171,7 +175,7 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
-          <Stat label="题目" value={`${preview.stats.questions ?? preview.questions.length}`} />
+          <Stat label="题目" value={`${preview.stats.questions ?? realQuestionCount}`} />
           <Stat label="章节" value={`${preview.sections.length}`} />
           <Stat label="量表维度" value={`${scale.dimensions.length}`} />
           <Stat label="识别率" value={`${confidencePct}%`} tone={confidencePct >= 90 ? 'ok' : 'warn'} />
@@ -282,7 +286,8 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
         <div className="flex items-center justify-between mb-3">
           <h4 className="text-sm font-semibold text-gray-900">题目结构</h4>
           <span className="text-xs text-gray-400">
-            {preview.questions.length} 题 / {preview.sections.length} 节
+            {realQuestionCount} 题
+            {headingCount > 0 ? ` + ${headingCount} 个题组标题` : ''} / {preview.sections.length} 节
           </span>
         </div>
         <div className="max-h-72 overflow-y-auto space-y-3 pr-1">

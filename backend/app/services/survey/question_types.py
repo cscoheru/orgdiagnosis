@@ -29,6 +29,15 @@ QUESTION_TYPES = {SINGLE, MULTI, MATRIX, RANK, TEXT, GATE, SCALE}
 OPS = {"in", "not_in", "eq", "ne", "gt", "gte", "lt", "lte", "answered", "unanswered"}
 
 
+def is_group_heading(q: dict) -> bool:
+    """题组抬头（如 F9：「片/战区负责人轮换与归属」，下辖 F9a/F9b/F9c）。
+
+    它不是题目：没有选项、不接受作答、不计入完成度、不参与必答校验，
+    只在填写页渲染成一个分段标题。导入后由用户在编辑器里决定保留还是删掉。
+    """
+    return bool(q.get("is_group_heading"))
+
+
 # --------------------------------------------------------------------------
 # 取值
 # --------------------------------------------------------------------------
@@ -182,6 +191,9 @@ def visible_ids(questions: list[dict], sections: list[dict] | None, answers: dic
 # --------------------------------------------------------------------------
 def _validate_one(q: dict, value: Any) -> str | None:
     """校验单题作答。返回错误描述，通过返回 None。"""
+    if is_group_heading(q):
+        # 抬头没有选项、也没有答案，校验它只能得到假阳性
+        return None
     qtype = q.get("type")
     qid = q.get("id", "?")
     title = (q.get("title") or "")[:24]
@@ -302,7 +314,8 @@ def is_answered(q: dict, value: Any) -> bool:
 
 def completion(questions: list[dict], sections: list[dict] | None, answers: dict) -> tuple[int, int]:
     """返回 (已答题数, 应答题数)，用于有效性与完成度。"""
-    active = visible_questions(questions, sections, answers)
+    # 抬头不算"应答题"，否则完成度永远到不了 100%
+    active = [q for q in visible_questions(questions, sections, answers) if not is_group_heading(q)]
     answered = sum(
         1 for q in active if is_answered(q, get_answer(answers, q.get("id")))
     )

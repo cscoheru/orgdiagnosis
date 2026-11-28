@@ -192,7 +192,12 @@ def export_tracking(survey_key: str, base_url: str, fmt: str = "xlsx") -> tuple[
         (r.get("properties", {}).get("participant_key") or r.get("_key")): r
         for r in responses
     }
-    total_questions = len(props.get("questions") or [])
+    # 抬头不是题：算进分母会让进行中人员的完成率永远偏低，
+    # 而且和已提交作答（completion 已排除抬头）口径对不上。
+    total_questions = sum(
+        1 for q in (props.get("questions") or [])
+        if isinstance(q, dict) and not q.get("is_group_heading")
+    )
 
     rows = build_tracking_rows(participants, base_url, by_participant, total_questions)
     title = props.get("title") or "问卷"
@@ -227,6 +232,8 @@ def check_questionnaire(questions: list[dict], sections: list[dict] | None = Non
     errors: list[str] = []
     if not isinstance(questions, list):
         return ["questions 必须是数组"]
+    if sections is not None and not isinstance(sections, list):
+        return ["sections 必须是数组"]
 
     ids: set[str] = set()
     for idx, q in enumerate(questions, start=1):
@@ -240,6 +247,10 @@ def check_questionnaire(questions: list[dict], sections: list[dict] | None = Non
         if qid in ids:
             errors.append(f"题号重复：{qid}")
         ids.add(qid)
+
+        # 题组抬头（F9 之于 F9a/F9b）：没有选项是设计使然，不是缺漏
+        if q.get("is_group_heading"):
+            continue
 
         qtype = q.get("type")
         if qtype not in QUESTION_TYPES:

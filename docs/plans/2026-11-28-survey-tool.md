@@ -324,10 +324,40 @@ fetch PublicSurveyData
 - 匿名提交只保留问卷在 `collect_identity` 中声明的身份字段。
 - `api_get_response` / `api_delete_participant` 校验路径 survey key 与对象的 `survey_id` 一致，堵住跨问卷读取/删除。
 
+### 导入阻塞修复（F9 题组抬头，2026-11-28）
+
+**现象**：导入《泸州特曲 V3.3》后点「保存并进入问卷」，报 `[F9] 缺少选项`，问卷被回滚删除，进不了编辑器。
+
+**根因**：F9 是题组抬头（`F9　片/战区负责人轮换与归属`，下辖 F9a/F9b/F9c）。解析器已按前缀规则把它标成 `is_group_heading: true`，但下游没有一处读这个标记：
+
+- `check_questionnaire` 只看 `options`，把抬头当成缺选项的单选题；
+- 导入路由把它当硬门禁 400 返回，前端 `ImportWizard` 删除刚建的问卷 —— 用户连修的机会都没有；
+- 即便放行，抬头 `required` 默认 true，会让 `validate_answers` 判「必答未填」、`completion` 分母多一，填答人永远交不上来、进度到不了 100%；
+- 填写页会把它渲染成一个没有选项的单选控件。
+
+**修法**（三处协同，不再各说各话）：
+
+1. 解析器：抬头强制 `required = False`。
+2. `question_types.py` 新增 `is_group_heading()`；`_validate_one` 跳过、`completion` 排除分母；`conditions.ts` 同步（前后端口径必须一致，否则一边藏题一边要求作答）。
+3. `check_questionnaire` 跳过抬头的题型/选项检查；**导入不再 400**，结构问题写进 `import_warnings` 交给编辑器，硬门禁移到 `publish_survey`（自定义问卷发布前跑同一套体检）和 `PATCH /questions`。
+4. 填写页把抬头渲染成分段标题；题目编辑器显示「题组标题」徽标并隐藏题型/必答/选项控件。
+
+**验证**：真实 V3.3 解析出 41 条（40 题 + 1 个题组抬头），F9 标记为抬头、`required=false`，`check_questionnaire` 返回空；除抬头外全部作答时完成度 36/36、`validate_answers` 无错误。
+
+**对抗式审查追补**（同一轮修复，避免"抬头"语义只做一半）：
+
+- **前缀规则收紧**：原判据 `o.id.startswith(q.id)` 会把 `A1` 与 `A10` 判成父子，把一道真题目静默改成抬头（无告警、导入发布全过）。改为只认"抬头 + 单个小写字母"（`^F9[a-z]$`）。
+- **发布门禁不再看 `template`**：`template` 是可 PATCH 改写的普通字段，拿它当开关等于门禁可选。改为"只要带 questions 就体检"。
+- **补上两条绕过路径**：`PATCH /assessment/surveys/{key}` 直接写 questions 现在也过 `check_questionnaire`；已发布问卷重新导入必须结构完整（草稿仍只告警）。
+- **口径对齐**：`scale_generator` 的矩阵维度循环跳过抬头（否则出 n=0 幽灵维度）；导出 `total_questions`、公共填答 `total_questions`、解析 `stats.questions` 一律排除抬头；填写页题号不再被抬头占位。
+- **可见性**：`import_warnings` 从"只显示条数"改为在问卷详情页列出前 8 条 —— 结构问题降级为告警后，这里是唯一核对入口。
+- **删除提示**：编辑器删题（含抬头）明确提示会让已收作答变成"旧版本"被排除统计。
+
+
 ### 验证口径
 
-- 后端：5 个测试文件共 **82 passed**（0.74s）——原 52 + 新增 `test_survey_hardening.py` 30 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、纯文本链接清单、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单）。全部 DB-free，用 FakeSvc 替身。
-- 真实客户 DOCX：解析出 41 题 / 8 节 / 置信度 1.0 / 2 处人工确认项。
+- 后端：5 个测试文件共 **93 passed**（0.73s）——原 52 + `test_survey_hardening.py` 41 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、纯文本链接清单、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单、题组抬头不计入必答与完成度、真正缺选项的题仍被发布门禁拦下、`A1`/`A10` 不被前缀规则误判、`template` 改不动门禁、畸形 sections 不 500）。全部 DB-free，用 FakeSvc 替身。
+- 真实客户 DOCX：解析出 41 条（40 题 + 1 个抬头）/ 8 节 / 置信度 1.0 / 2 处人工确认项。
 - 前端类型：`npx tsc --noEmit` 共 14 条报错，**全部落在 `tests/unit/` 历史测试文件**（本次未改动，`git diff -- tests/unit` 为空）；问卷/测评相关源码 **0 报错**。
 - 前端 lint：对本轮 6 个改动文件跑 `npx eslint`，**0 error / 0 warning**（`refresh` 包 `useCallback([surveyId])` 修掉 exhaustive-deps）。
 - 未做：**未跑 E2E**（本地未起后端+ArangoDB）；「可用 V3.3 跑通全流程」仍以真实环境手测为准。

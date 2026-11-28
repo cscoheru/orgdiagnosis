@@ -76,7 +76,11 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
   };
 
   const removeQuestion = (id: string) => {
-    if (!confirm(`删除题目 ${id}？引用了它的分支条件和量表维度需要同步调整。`)) return;
+    const target = draft.find((q) => q.id === id);
+    const text = target?.is_group_heading
+      ? `删除题组标题 ${id}？这不是一道题，删掉不会影响作答；但题目结构指教会变，已收到的作答会被标为「旧版本」并排除在统计之外。`
+      : `删除题目 ${id}？引用了它的分支条件和量表维度需要同步调整。已发布后删题同样会让已收作答变成旧版本。`;
+    if (!confirm(text)) return;
     setDraft((prev) => prev.filter((q) => q.id !== id));
   };
 
@@ -103,7 +107,10 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-xs text-gray-500">
-          共 {draft.length} 题 / {sectionDraft.length} 节。选项的显示文字可直接改，内部取值保持不变，避免量表引用失效。
+          共 {draft.filter((q) => !q.is_group_heading).length} 题
+          {draft.some((q) => q.is_group_heading)
+            ? ` + ${draft.filter((q) => q.is_group_heading).length} 个题组标题`
+            : ''} / {sectionDraft.length} 节。选项的显示文字可直接改，内部取值保持不变，避免量表引用失效。
         </p>
         <button
           onClick={handleSave}
@@ -154,10 +161,12 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
                   >
                     <span className="font-mono text-xs text-gray-400 w-12 flex-shrink-0">{q.id}</span>
                     <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 flex-shrink-0">
-                      {TYPE_LABELS[q.type] || q.type}
+                      {q.is_group_heading ? '题组标题' : TYPE_LABELS[q.type] || q.type}
                     </span>
                     <span className="text-sm text-gray-800 flex-1 truncate">{q.title}</span>
-                    {q.required && <span className="text-xs text-[#B23A2E] flex-shrink-0">必答</span>}
+                    {q.required && !q.is_group_heading && (
+                      <span className="text-xs text-[#B23A2E] flex-shrink-0">必答</span>
+                    )}
                   </button>
 
                   {open && (
@@ -175,6 +184,15 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
                         className="w-full text-xs border border-gray-200 rounded-lg px-3 py-1.5"
                       />
 
+                      {q.is_group_heading && (
+                        <p className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                          这是题组标题（下辖 {q.id}a、{q.id}b 等子题），在填写页只显示为分段标题：
+                          不要求作答、不计入完成度。改文字即可；若要当成正常题目用，先删掉再加。
+                        </p>
+                      )}
+
+                      {!q.is_group_heading && (
+                        <>
                       <div className="flex flex-wrap items-center gap-4 text-xs text-gray-600">
                         <label className="flex items-center gap-1.5">
                           题型
@@ -262,13 +280,15 @@ export default function QuestionEditor({ surveyKey, questions, sections, onSaved
                           />
                         </div>
                       )}
+                        </>
+                      )}
 
                       <div className="flex justify-end">
                         <button
                           onClick={() => removeQuestion(q.id)}
                           className="text-xs text-[#B23A2E] hover:underline"
                         >
-                          删除此题
+                          {q.is_group_heading ? '删除此标题' : '删除此题'}
                         </button>
                       </div>
                     </div>

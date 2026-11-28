@@ -111,7 +111,9 @@ def generate_scale(
     for section in sections:
         matrix_qs = [
             q for q in questions
-            if q.get("section_id") == section["id"] and q.get("type") == "matrix"
+            if q.get("section_id") == section["id"]
+            and q.get("type") == "matrix"
+            and not q.get("is_group_heading")  # 抬头没有行列，会造出一个 n=0 的幽灵维度
         ]
         if not matrix_qs:
             continue

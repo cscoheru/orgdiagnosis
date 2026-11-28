@@ -626,6 +626,16 @@ def publish_survey(key: str) -> dict:
         return existing
     if props.get("template") == "custom" and not props.get("questions"):
         raise ValueError("通用问卷还没有题目，先导入或编辑题目后再发布")
+    if props.get("questions"):
+        # 不看 template：template 是可通过 PATCH 改写的普通字段，
+        # 用它当门禁开关等于把门禁本身变成可选项。只要带题目就必须结构完整。
+        # 导入时不做硬拦截（用户要能进编辑器修），发布才是真正该拦住坏结构的地方：
+        # 发出去之后填答人踩坑，顾问是收不回来的。
+        from app.services.survey.ops import check_questionnaire
+
+        problems = check_questionnaire(props.get("questions") or [], props.get("sections") or [])
+        if problems:
+            raise ValueError("题目结构还有问题，先修好再发布：" + "；".join(problems[:10]))
     props["status"] = "published"
     props["published_at"] = _now_iso()
     svc._object_repo.update(key, {"properties": props})

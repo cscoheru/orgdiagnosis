@@ -144,16 +144,34 @@ export default function SurveyFillForm({
                 )}
               </div>
             )}
-            {blockQuestions.map((q, i) => (
-              <QuestionRenderer
-                key={q.id}
-                question={q}
-                index={i + 1}
-                value={answers[q.id]}
-                error={touchedSubmit && missingIds.has(q.id)}
-                onChange={(value) => setAnswer(q.id, value)}
-              />
-            ))}
+            {(() => {
+              // 抬头不占题号，否则抬头之后的题会跳号（F9 标题后直接跳到 5）
+              const numberById = new Map<string, number>();
+              let shown = 0;
+              for (const q of blockQuestions) {
+                if (!q.is_group_heading) numberById.set(q.id, (shown += 1));
+              }
+              return blockQuestions.map((q) =>
+                // 题组抬头：渲染成分段标题，不给填答控件（它没有选项，也没有答案）
+                q.is_group_heading ? (
+                  <div key={q.id} className="pt-4">
+                    <h3 className="text-sm font-semibold text-gray-900">{q.title}</h3>
+                    {q.description && (
+                      <p className="text-xs text-gray-500 mt-1 whitespace-pre-line">{q.description}</p>
+                    )}
+                  </div>
+                ) : (
+                  <QuestionRenderer
+                    key={q.id}
+                    question={q}
+                    index={numberById.get(q.id) ?? 0}
+                    value={answers[q.id]}
+                    error={touchedSubmit && missingIds.has(q.id)}
+                    onChange={(value) => setAnswer(q.id, value)}
+                  />
+                ),
+              );
+            })()}
           </section>
         ))}
 

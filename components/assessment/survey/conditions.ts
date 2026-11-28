@@ -99,7 +99,13 @@ export function visibleQuestions(
   });
 }
 
+/** 题组抬头（如 F9，下辖 F9a/F9b/F9c）：只渲染成分段标题，不算题目。 */
+export function isGroupHeading(q: SurveyQuestion): boolean {
+  return Boolean(q.is_group_heading);
+}
+
 export function isAnswered(q: SurveyQuestion, answers: SurveyAnswers): boolean {
+  if (isGroupHeading(q)) return false;
   const value = answers[q.id];
   if (isEmpty(value)) return false;
   if (q.type === 'matrix') {
@@ -115,7 +121,8 @@ export function completion(
   sections: SurveySection[] | undefined,
   answers: SurveyAnswers,
 ): [number, number] {
-  const active = visibleQuestions(questions, sections, answers);
+  // 抬头不计入分母，否则进度永远到不了 100%
+  const active = visibleQuestions(questions, sections, answers).filter((q) => !isGroupHeading(q));
   const answered = active.filter((q) => isAnswered(q, answers)).length;
   return [answered, active.length];
 }
@@ -127,7 +134,7 @@ export function missingRequired(
   answers: SurveyAnswers,
 ): SurveyQuestion[] {
   return visibleQuestions(questions, sections, answers)
-    .filter((q) => q.required && !isAnswered(q, answers));
+    .filter((q) => !isGroupHeading(q) && q.required && !isAnswered(q, answers));
 }
 
 /** 按章节分组，保持原顺序；用于填写页的段落式布局。 */

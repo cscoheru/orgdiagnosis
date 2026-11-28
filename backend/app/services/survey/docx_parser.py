@@ -573,12 +573,17 @@ class DocxQuestionnaireParser:
         # 补章节条件与常见分支
         self._derive_conditions()
 
-        # 分组标题：自身无选项，但存在以它为前缀的子题（F9 → F9a/F9b/F9c）
+        # 分组标题：自身无选项，且存在**紧邻一层**的子题（F9 → F9a/F9b/F9c）。
+        # 不能用 startswith：A1 会把 A10 当成自己的子题，把一道真题目静默改成抬头。
         for q in self.questions:
             if q.options or q.rows or q.columns:
                 continue
-            if any(o.id != q.id and o.id.startswith(q.id) for o in self.questions):
+            child = re.compile(rf"^{re.escape(q.id)}[a-z]$")
+            if any(o.id != q.id and child.match(o.id) for o in self.questions):
                 q.is_group_heading = True
+                # 抬头不承载作答。留着 required=True 会让「必答未填」的校验把它算进去，
+                # 填答人永远交不上来。
+                q.required = False
                 continue
             if q.type in ("single", "multi", "rank", "gate"):
                 self.result.warnings.append(f"[{q.id}] 未识别到选项，需手工补全")
@@ -596,7 +601,8 @@ class DocxQuestionnaireParser:
         self.result.stats = {
             "blocks": self._total_blocks,
             "recognized": self._recognized_blocks,
-            "questions": len(self.questions),
+            # 抬头不是题，统计里不算
+            "questions": sum(1 for q in self.questions if not q.is_group_heading),
             "sections": len(self.sections),
             "warnings": len(self.result.warnings),
         }

@@ -538,6 +538,14 @@ def api_get_survey(key: str):
 
 @router.patch("/assessment/surveys/{key}", summary="更新问卷")
 def api_update_survey(key: str, data: dict):
+    # 这条通用 PATCH 也能直接写 questions。这里不校验的话，已发布的问卷
+    # 一条 PATCH 就能换成坏结构，把发布门禁整个绕过去。
+    if "questions" in data:
+        from app.services.survey.ops import check_questionnaire
+
+        problems = check_questionnaire(data.get("questions") or [], data.get("sections") or [])
+        if problems:
+            raise HTTPException(400, "题目结构还有问题：" + "；".join(problems[:10]))
     try:
         obj = update_survey(key, data)
         return {"survey": obj}
@@ -678,7 +686,10 @@ def api_public_get_survey(invite_token: str):
         "sections": sections,
         "collect_identity": collect_identity,
         "questions": questions,
-        "total_questions": len(questions),
+        # 抬头不是题，不占分母（与 completion / 导出同一口径）
+        "total_questions": sum(
+            1 for q in questions if isinstance(q, dict) and not q.get("is_group_heading")
+        ),
         "draft_answers": existing.get("properties", {}).get("answers") if existing else None,
     }
 
