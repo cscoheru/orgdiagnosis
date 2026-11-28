@@ -462,3 +462,21 @@ Word 底稿里的 `A1`/`A2`/`F9a` 是作者分类用的。原实现在填写页*
 3. **并发/重复提交无唯一约束**：`(survey_id, participant_key)` 没有唯一索引，双标签页或超时重试会产生重复作答；名单重复导入也会重复建人。
 4. **截止日期只在页面展示**：服务端不拒绝过期提交，需在公共 GET/提交处比较 `deadline`。
 5. **匿名可重复提交**：每次生成新的 `anon_*` key，限流只限次数不去重。
+
+### 对外短域名上线（2026-11-28）
+
+**目标**：发给受访者的链接不出现内部系统域名 `org-diagnosis.3strategy.cc`。浏览器地址栏无法隐藏域名，所以换一个中性短域名承载。
+
+| 项 | 值 |
+|----|----|
+| 对外域名 | `https://s.3strategy.cc` |
+| DNS | Cloudflare `A s -> 103.59.103.85`（Proxied） |
+| 证书 | Let's Encrypt，`/etc/letsencrypt/live/s.3strategy.cc`，有效期至 2027-02-26 |
+| nginx | `/opt/docker/nginx/conf.d/s.3strategy.cc.conf`，`/api/` 转 `org-diagnosis-api:8000`，其余转 `org-diagnosis-web:3000` |
+| 续期 | `/etc/letsencrypt/renewal-hooks/deploy/s.3strategy.cc.sh` 续期后拷贝证书并 reload nginx |
+| 后端配置 | `PUBLIC_SURVEY_BASE_URL=https://s.3strategy.cc`；`PUBLIC_SURVEY_ALLOWED_HOSTS=s.3strategy.cc,org-diagnosis.3strategy.cc,5d.3strategy.cc` |
+| CORS | `CORS_ORIGINS` 已加入 `https://s.3strategy.cc` |
+
+**验证**：`POST /surveys/14023/share` 返回 `https://s.3strategy.cc/survey/a/...`；手机视口（390×664）打开短域名，首题一屏、无控制台错误（跨域 API 正常）。旧域名链接继续可用，不影响已发出的链接。
+
+**注意**：`PUBLIC_SURVEY_BASE_URL` 由 API 进程启动时读取，改完 `.env` 必须重启 `org-diagnosis-api` 容器；只 `docker compose up -d` 不会重建未变更的容器。
