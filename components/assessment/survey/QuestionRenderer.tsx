@@ -23,19 +23,21 @@ export default function QuestionRenderer({
   question, value, onChange, numberLabel, showIdBadge = false, error,
 }: Props) {
   const type = question.type;
+  // 矩阵题行数多，题干用稍小一号，给 5 行 × 6 列留出垂直空间。
+  const compact = type === 'matrix';
 
   return (
     <div
       id={`q-${question.id}`}
-      className={`bg-white rounded-2xl shadow-sm p-5 border-2 transition-colors ${
+      className={`bg-white rounded-2xl shadow-sm p-4 border-2 transition-colors ${
         error ? 'border-[#B23A2E]' : 'border-transparent'
       }`}
     >
-      <div className="flex items-start gap-2 mb-4">
+      <div className="flex items-start gap-2 mb-3">
         {showIdBadge && (
           <span className="text-sm font-mono text-gray-400 mt-1 flex-shrink-0">{question.id}</span>
         )}
-        <h3 className="text-lg font-semibold text-gray-900 leading-relaxed">
+        <h3 className={`${compact ? 'text-base' : 'text-lg'} font-semibold text-gray-900 leading-snug`}>
           {numberLabel && <span className="text-gray-400 mr-1">{numberLabel}.</span>}
           {question.title}
           {question.required && <span className="text-[#B23A2E] ml-1">*</span>}
@@ -43,12 +45,12 @@ export default function QuestionRenderer({
       </div>
 
       {question.description && (
-        <p className="text-sm text-gray-500 mb-4 whitespace-pre-line leading-relaxed">
+        <p className="text-sm text-gray-500 mb-3 whitespace-pre-line leading-relaxed">
           {question.description}
         </p>
       )}
 
-      {error && <p className="text-sm text-[#B23A2E] mb-3">此题必答</p>}
+      {error && <p className="text-sm text-[#B23A2E] mb-2">此题必答</p>}
 
       {(type === 'single' || type === 'gate') && (
         <ChoiceList
@@ -281,10 +283,10 @@ function MatrixGrid({
   return (
     <div>
       {columns.length > 0 && (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 mb-3">
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5 mb-2">
           {columns.map((col, index) => (
-            <span key={col.value} className="text-xs text-gray-500 leading-snug">
-              <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-gray-100 text-gray-500 text-[10px] mr-1">
+            <span key={col.value} className="text-[10px] leading-[14px] text-gray-500">
+              <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded bg-gray-100 text-gray-500 text-[9px] mr-0.5">
                 {index + 1}
               </span>
               {col.label}
@@ -292,11 +294,11 @@ function MatrixGrid({
           ))}
         </div>
       )}
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         {rows.map((row) => (
-          <div key={row.value} className="rounded-xl border border-gray-100 px-2 py-2">
-            <p className="text-[14px] text-gray-800 leading-snug mb-1.5">{row.label}</p>
-            <div className="flex flex-wrap gap-1.5">
+          <div key={row.value} className="rounded-xl border border-gray-100 px-1.5 py-1">
+            <p className="text-[13px] text-gray-800 leading-[18px] mb-1">{row.label}</p>
+            <div className="flex flex-wrap gap-1">
               {columns.map((col, index) => {
                 const active = value[row.value] === col.value;
                 return (
@@ -306,7 +308,7 @@ function MatrixGrid({
                     onClick={() => set(row.value, col.value)}
                     aria-label={`${row.label} - ${col.label}`}
                     aria-pressed={active}
-                    className={`h-11 min-w-[44px] flex-1 rounded-lg border text-sm font-medium transition-colors ${
+                    className={`h-9 min-w-[36px] flex-1 rounded-lg border text-xs font-medium transition-colors ${
                       active
                         ? 'border-[#1C1C1C] bg-[#1C1C1C] text-white'
                         : 'border-gray-200 text-gray-600 active:border-gray-400'

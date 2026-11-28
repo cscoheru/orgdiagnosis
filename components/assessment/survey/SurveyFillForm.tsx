@@ -218,30 +218,30 @@ export default function SurveyFillForm({
 
       {/* 顶部：标题 + 进度。始终可见，填答人随时知道还剩多少。 */}
       <header className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur border-b border-gray-100">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-3">
+        <div className="max-w-2xl mx-auto px-4 pt-3 pb-2">
           <div className="flex items-baseline justify-between gap-3">
-            <h1 className="text-base font-bold text-gray-900 leading-snug">{title}</h1>
-            <span className="text-sm text-gray-500 flex-shrink-0">
+            <h1 className="text-sm font-bold text-gray-900 truncate min-w-0">{title}</h1>
+            <span className="text-xs text-gray-500 flex-shrink-0">
               {isIdentityStep
                 ? '最后一步'
                 : `${Math.min(safeStep + 1, stepQuestions.length)} / ${stepQuestions.length}`}
             </span>
           </div>
-          <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden mt-2.5">
+          <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden mt-2">
             <div
               className="h-full bg-[#1C1C1C] rounded-full transition-all duration-300"
               style={{ width: `${Math.round(progress * 100)}%` }}
             />
           </div>
-          <div className="flex items-center justify-between mt-1.5">
-            <span className="text-xs text-gray-400">
+          <div className="flex items-center justify-between mt-1">
+            <span className="text-[11px] text-gray-400">
               已答 {answered}/{total} 题
               {deadline ? ` · 截止 ${deadline}` : ''}
             </span>
           </div>
-          {description && (
-            <details className="mt-2">
-              <summary className="text-xs text-gray-500 cursor-pointer select-none">问卷说明</summary>
+          {description && safeStep === 0 && (
+            <details className="mt-1.5">
+              <summary className="text-[11px] text-gray-500 cursor-pointer select-none">问卷说明</summary>
               <p className="text-sm text-gray-600 mt-1 whitespace-pre-line leading-relaxed">
                 {description}
               </p>
@@ -251,7 +251,7 @@ export default function SurveyFillForm({
       </header>
 
       {/* 题目区：一屏一题。题干与全部选项都在这块里，不做内部滚动。 */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-4 flex flex-col justify-center">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-2 flex flex-col justify-center">
         {error && (
           <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 mb-3">
             {error}
@@ -342,12 +342,12 @@ export default function SurveyFillForm({
 
       {/* 底部导航：单手可及，避开 iPhone 安全区。 */}
       <footer className="sticky bottom-0 bg-gray-50/95 backdrop-blur border-t border-gray-100">
-        <div className="max-w-2xl mx-auto px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex items-center gap-3">
+        <div className="max-w-2xl mx-auto px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center gap-3">
           <button
             type="button"
             onClick={() => goTo(safeStep - 1)}
             disabled={safeStep === 0 || submitting}
-            className="px-5 py-3.5 text-base border border-gray-200 rounded-xl text-gray-600 disabled:opacity-30"
+            className="px-4 py-2.5 text-sm border border-gray-200 rounded-xl text-gray-600 disabled:opacity-30"
           >
             上一题
           </button>
@@ -362,7 +362,7 @@ export default function SurveyFillForm({
             type="button"
             onClick={() => (isIdentityStep || isLastQuestion ? handleSubmit() : goTo(safeStep + 1))}
             disabled={submitting || stepCount === 0}
-            className="px-6 py-3.5 text-base font-medium bg-[#1C1C1C] text-white rounded-xl hover:bg-black disabled:opacity-50"
+            className="px-5 py-2.5 text-sm font-medium bg-[#1C1C1C] text-white rounded-xl hover:bg-black disabled:opacity-50"
           >
             {footerLabel}
           </button>
