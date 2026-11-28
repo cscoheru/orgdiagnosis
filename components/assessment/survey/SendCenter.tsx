@@ -322,7 +322,7 @@ export default function SendCenter({
       {!anonymous && (
         <div className="bg-white border border-gray-200 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
-            <h4 className="text-sm font-semibold text-gray-900">邮件发送</h4>
+            <h4 className="text-sm font-semibold text-gray-900">邮件发送（可选，不稳定）</h4>
             <span className={`text-xs ${channels?.email.available ? 'text-green-700' : 'text-amber-700'}`}>
               {channels
                 ? channels.email.available
@@ -331,6 +331,11 @@ export default function SendCenter({
                 : '检查中…'}
             </span>
           </div>
+
+          <p className="text-xs text-gray-500 mb-3">
+            外发邮件受投递平台限制，链接容易被拦或进垃圾箱。推荐做法：在下方
+            「导出链接清单」拿纯文本，由顾问逐人手动发送；邮件只作为补充渠道。
+          </p>
 
           <div className="space-y-2">
             <input
@@ -367,24 +372,35 @@ export default function SendCenter({
       )}
 
       {/* 导出 */}
-      <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h4 className="text-sm font-semibold text-gray-900">导出完成情况</h4>
-          <p className="text-xs text-gray-500 mt-1">含姓名、部门、链接、状态、完成率、最近发送与提交时间。</p>
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => downloadTracking(surveyKey, 'xlsx', baseUrl.trim() || undefined)}
-            className="px-3 py-2 text-xs border border-gray-200 rounded-lg hover:border-gray-400"
-          >
-            导出 Excel
-          </button>
-          <button
-            onClick={() => downloadTracking(surveyKey, 'csv', baseUrl.trim() || undefined)}
-            className="px-3 py-2 text-xs border border-gray-200 rounded-lg hover:border-gray-400"
-          >
-            导出 CSV
-          </button>
+      <div className="bg-white border border-gray-200 rounded-xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-semibold text-gray-900">导出链接清单</h4>
+            <p className="text-xs text-gray-500 mt-1">
+              纯文本清单每人一块（姓名/部门 + 链接），可直接贴进微信逐人发送；
+              Excel / CSV 另含状态、完成率与提交时间，用于催办和归档。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => downloadTracking(surveyKey, 'txt', baseUrl.trim() || undefined)}
+              className="px-3 py-2 text-xs bg-[#1C1C1C] text-white rounded-lg hover:bg-black"
+            >
+              导出链接清单（txt）
+            </button>
+            <button
+              onClick={() => downloadTracking(surveyKey, 'xlsx', baseUrl.trim() || undefined)}
+              className="px-3 py-2 text-xs border border-gray-200 rounded-lg hover:border-gray-400"
+            >
+              导出 Excel
+            </button>
+            <button
+              onClick={() => downloadTracking(surveyKey, 'csv', baseUrl.trim() || undefined)}
+              className="px-3 py-2 text-xs border border-gray-200 rounded-lg hover:border-gray-400"
+            >
+              导出 CSV
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -9,7 +9,7 @@ import secrets
 from typing import Any
 
 from app.services.survey.docx_parser import parse_docx
-from app.services.survey.exporter import build_tracking_rows, to_csv, to_xlsx
+from app.services.survey.exporter import build_tracking_rows, to_csv, to_text, to_xlsx
 from app.services.survey.question_types import completion, fingerprint, validate_answers
 from app.services.survey.roster import parse_roster
 from app.services.survey.scale_generator import generate_scale, summarize
@@ -198,6 +198,13 @@ def export_tracking(survey_key: str, base_url: str, fmt: str = "xlsx") -> tuple[
     title = props.get("title") or "问卷"
     if fmt == "csv":
         return to_csv(rows), f"{_safe(title)}-完成情况.csv"
+    if fmt == "txt":
+        # 匿名问卷没有逐人 token，导出的就是那一条共享链接。
+        if props.get("anonymous"):
+            share = ensure_share_token(survey_key, base_url)
+            body = f"【{title}】匿名填写链接\n\n{share['link']}\n"
+            return body.encode("utf-8"), f"{_safe(title)}-链接清单.txt"
+        return to_text(rows, title), f"{_safe(title)}-链接清单.txt"
     return to_xlsx(rows), f"{_safe(title)}-完成情况.xlsx"
 
 

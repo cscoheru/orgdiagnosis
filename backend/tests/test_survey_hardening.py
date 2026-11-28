@@ -22,7 +22,7 @@ from app.services.assessment_service import (  # noqa: E402
     publish_survey,
 )
 from app.middleware.auth import is_public_path  # noqa: E402
-from app.services.survey.exporter import to_csv, to_xlsx  # noqa: E402
+from app.services.survey.exporter import to_csv, to_text, to_xlsx  # noqa: E402
 from app.services.survey.question_types import completion  # noqa: E402
 from app.services.survey.roster import _bounded_rows, parse_roster  # noqa: E402
 from app.services.survey.scoring import score_response  # noqa: E402
@@ -191,6 +191,24 @@ def test_numeric_cells_stay_numeric():
     content = to_xlsx([{"name": "张三", "index": 7}])
     ws = load_workbook(io.BytesIO(content)).active
     assert ws.cell(row=2, column=1).value == 7
+
+
+def test_text_export_is_one_block_per_person():
+    rows = [
+        {"name": "张三", "department": "生产中心", "link": "https://x.test/survey/t1"},
+        {"name": "李四", "department": "", "link": "https://x.test/survey/t2"},
+    ]
+    text = to_text(rows, "员工调研").decode("utf-8")
+    blocks = [b for b in text.strip().split("\n\n") if b]
+    # 第一块是标题，后面每人一块
+    assert blocks[0] == "【员工调研】填写链接清单"
+    assert blocks[1] == "张三（生产中心）\nhttps://x.test/survey/t1"
+    assert blocks[2] == "李四\nhttps://x.test/survey/t2"
+
+
+def test_text_export_skips_participants_without_link():
+    text = to_text([{"name": "王五", "department": "", "link": ""}], "").decode("utf-8")
+    assert "王五" not in text
 
 
 # ---------------------------------------------------------------------------

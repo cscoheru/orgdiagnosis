@@ -163,14 +163,18 @@ def api_share(key: str, request: Request):
 
 @router.get("/assessment/surveys/{key}/participants/export", summary="导出完成情况")
 def api_export_tracking(key: str, request: Request,
-                        fmt: str = Query("xlsx", pattern="^(xlsx|csv)$"),
+                        fmt: str = Query("xlsx", pattern="^(xlsx|csv|txt)$"),
                         base_url: str | None = Query(None)):
     try:
         content, filename = ops.export_tracking(key, _base_url(request, base_url), fmt)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
-    media = ("text/csv; charset=utf-8" if fmt == "csv"
-             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if fmt == "csv":
+        media = "text/csv; charset=utf-8"
+    elif fmt == "txt":
+        media = "text/plain; charset=utf-8"
+    else:
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return Response(content=content, media_type=media,
                     headers={"Content-Disposition": _content_disposition(filename)})
 

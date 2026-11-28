@@ -121,6 +121,29 @@ def to_xlsx(rows: list[dict], columns: list[tuple[str, str, int]] | None = None,
     return buf.getvalue()
 
 
+def to_text(rows: list[dict], title: str = "") -> bytes:
+    """纯文本链接清单：每人一块（姓名/部门 + 链接 + 空行）。
+
+    邮件通道不稳定时，顾问是把链接逐个粘到微信里发的。表格要打开 Excel 才能
+    复制单行，纯文本可以整段贴进对话窗口，也可以只选中一个人的两块。
+    """
+    lines: list[str] = []
+    if title:
+        lines += [f"【{title}】填写链接清单", ""]
+    for row in rows:
+        link = str(row.get("link") or "").strip()
+        if not link:
+            continue
+        name = str(row.get("name") or "未命名")
+        department = str(row.get("department") or "").strip()
+        lines.append(f"{name}（{department}）" if department else name)
+        lines.append(link)
+        lines.append("")
+    if not lines or lines[-1] != "":
+        lines.append("")
+    return "\n".join(lines).encode("utf-8")
+
+
 # Characters Excel and LibreOffice treat as the start of a formula. Tab and CR
 # are included because a quoted CSV field can smuggle a new row.
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")

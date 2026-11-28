@@ -102,7 +102,7 @@ export async function getShareLink(key: string): Promise<{ share_token: string; 
 
 // ── 导出 ──
 
-export async function downloadTracking(key: string, fmt: 'xlsx' | 'csv', baseUrl?: string) {
+export async function downloadTracking(key: string, fmt: 'xlsx' | 'csv' | 'txt', baseUrl?: string) {
   const params = new URLSearchParams({ fmt });
   if (baseUrl) params.set('base_url', baseUrl);
   const res = await fetch(`${API_BASE}/api/v1/assessment/surveys/${key}/participants/export?${params}`);
