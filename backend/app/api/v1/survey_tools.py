@@ -398,6 +398,17 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     # 只保留问卷**声明要收集**的身份字段，并强制为标量字符串：原样落库会把
     # 访客塞进来的任意键/对象一起存下，污染导出，甚至让结果页渲染崩溃。
     identity = _clean_identity(data.get("identity") or {}, collect_identity)
+
+    # 匿名：participant_key 绑定设备码（同一台手机只能提交一次）。
+    # 先校验设备码与重复提交，再跑题目校验，避免重复请求白做一遍解析。
+    device_id = data.get("device_id")
+    if not (isinstance(device_id, str) and _DEVICE_RE.fullmatch(device_id)):
+        raise HTTPException(400, "缺少设备标识，请刷新页面后重试")
+    submission_id = f"anon_{device_id}"
+    existing = find_response_by_participant(survey["_key"], submission_id)
+    if existing and existing.get("properties", {}).get("status") == "submitted":
+        raise HTTPException(409, "您已完成作答，不能重复提交")
+
     if not questions:
         raise HTTPException(400, "问卷没有题目")
 
@@ -411,13 +422,7 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
     answers = grade["answers"]
 
-    # 匿名：participant_key 绑定设备码（同一台手机只能提交一次）。
-    # 设备码由前端生成；缺失时拒绝，避免省略参数绕过「提交后不可再答」。
-    device_id = data.get("device_id")
-    if not (isinstance(device_id, str) and _DEVICE_RE.fullmatch(device_id)):
-        raise HTTPException(400, "缺少设备标识，请刷新页面后重试")
-    submission_id = f"anon_{device_id}"
-
+    # 锁内二次检查：并发提交时只允许一个请求落库。
     with SUBMIT_LOCK:
         existing = find_response_by_participant(survey["_key"], submission_id)
         if existing and existing.get("properties", {}).get("status") == "submitted":
