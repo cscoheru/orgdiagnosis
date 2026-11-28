@@ -137,16 +137,28 @@ def grade_submission(questions: list[dict], sections: list[dict] | None,
                      identity: dict | None = None,
                      collect_identity: list[dict] | None = None,
                      response_key: str | None = None) -> dict:
-    """校验 + 计分。错误非空时调用方应当拒绝提交。"""
-    errors = validate_answers(questions, sections, answers, identity=identity,
+    """校验 + 计分。错误非空时调用方应当拒绝提交。
+
+    提交前先裁掉被条件隐藏的题的答案。填答人可以先答分支题、再改门控题把它们
+    隐藏掉；如果照单全收，这些「看不见的答案」会继续进入维度均分，等于允许
+    通过改门控题操纵结果。可见性口径与 validate_answers / 前端 conditions.ts 一致。
+    """
+    from app.services.survey.question_types import visible_ids
+
+    visible = visible_ids(questions, sections, answers)
+    clean_answers = {qid: value for qid, value in answers.items() if qid in visible}
+
+    errors = validate_answers(questions, sections, clean_answers, identity=identity,
                               collect_identity=collect_identity)
-    answered, total = completion(questions, sections, answers)
-    scored = score_response(questions, scale or {}, answers, response_key=response_key) if scale else None
+    answered, total = completion(questions, sections, clean_answers)
+    scored = score_response(questions, scale or {}, clean_answers, response_key=response_key) if scale else None
     return {
         "errors": errors,
         "answered_count": answered,
         "total_count": total,
         "scoring_result": scored,
+        # 调用方必须落库这份裁剪后的答案，否则详情页仍会显示隐藏题。
+        "answers": clean_answers,
     }
 
 

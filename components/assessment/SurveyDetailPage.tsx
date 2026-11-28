@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  getSurveyDetail, listParticipants, listSurveyResponses,
+  getSurveyDetail, listParticipants, listSurveyResponses, getSurveyResponse,
   publishSurvey, closeSurvey,
 } from '@/lib/api/assessment-api';
 import type { Survey, SurveyParticipant, SurveyResponse, SurveyStats } from '@/types/assessment';
@@ -13,6 +13,8 @@ import ScaleEditor from './survey/ScaleEditor';
 import RosterImport from './survey/RosterImport';
 import SendCenter from './survey/SendCenter';
 import SurveyStatsTab from './survey/SurveyStatsTab';
+import ResponseDetailView from './survey/ResponseDetailView';
+import { formatServerTime } from '@/lib/utils/datetime';
 
 interface Props {
   surveyId: string;
@@ -34,6 +36,8 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
   const [statusBusy, setStatusBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedResponse, setSelectedResponse] = useState<SurveyResponse | null>(null);
 
   const initialisedRef = useRef(false);
 
@@ -71,6 +75,17 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
     }
   }, [survey]);
 
+  // 自定义问卷的作答详情：与 OPI 报告完全分开，避免点开问卷作答却进了 OPI 报告。
+  const openResponse = useCallback(async (responseKey: string) => {
+    try {
+      const data = await getSurveyResponse(surveyId, responseKey);
+      setSelectedResponse(data.response);
+      setActionError(null);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '加载作答失败');
+    }
+  }, [surveyId]);
+
   if (loading || !survey) {
     if (!loading && loadError) {
       return (
@@ -104,11 +119,31 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
     closed: { label: '已关闭', color: 'text-red-700 bg-red-100' },
   };
   const sm = statusMeta[p.status] || statusMeta.draft;
-  const isCustom = p.template === 'custom';
+  // 未知模板按通用问卷处理：旧数据/被 PATCH 过的问卷可能没有 template，
+  // 用 `=== 'custom'` 会让它们落进 OPI 分支，而项目里根本没有 OPI 工具。
+  const isCustom = p.template !== 'opi';
   const hasQuestions = (p.questions?.length ?? 0) > 0;
 
+  if (selectedResponse && (selectedResponse.properties.template || p.template) !== 'opi') {
+    return (
+      <ResponseDetailView
+        survey={survey}
+        response={selectedResponse}
+        onBack={() => setSelectedResponse(null)}
+      />
+    );
+  }
+
   const subTabs: SubTab[] = isCustom
-    ? ['questions', 'participants', 'send', 'tracking', 'results', 'stats']
+    ? [
+        'questions',
+        'participants',
+        'send',
+        // 匿名问卷没有名单，「完成追踪」只能算出 0%，反而误导：直接不显示。
+        ...(p.anonymous ? [] : (['tracking'] as SubTab[])),
+        'results',
+        'stats',
+      ]
     : ['participants', 'tracking', 'results'];
 
   const tabLabels: Record<SubTab, string> = {
@@ -122,12 +157,13 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
 
   const handleStatus = async (action: 'publish' | 'close') => {
     setStatusBusy(true);
+    setActionError(null);
     try {
       if (action === 'publish') await publishSurvey(surveyId);
       else await closeSurvey(surveyId);
       await refresh();
     } catch (e) {
-      alert(e instanceof Error ? e.message : '操作失败');
+      setActionError(e instanceof Error ? e.message : '操作失败');
     } finally {
       setStatusBusy(false);
     }
@@ -135,6 +171,18 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
 
   return (
     <div className="space-y-4">
+      {actionError && (
+        <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 flex items-start justify-between gap-3">
+          <span>{actionError}</span>
+          <button
+            onClick={() => setActionError(null)}
+            className="text-red-400 hover:text-red-600 flex-shrink-0"
+            aria-label="关闭提示"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex items-center gap-3">
         <button onClick={onBack} className="text-sm text-gray-500 hover:text-gray-700">&larr; 返回</button>
@@ -174,7 +222,21 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
           </div>
         </div>
         {p.description && <p className="text-sm text-gray-500">{p.description}</p>}
-        {stats && (
+        {stats && (p.anonymous ? (
+          <div className="flex gap-6 mt-3">
+            <div className="text-center">
+              <div className="text-xl font-bold text-green-600">{stats.submitted_responses ?? 0}</div>
+              <div className="text-xs text-gray-400">已提交作答</div>
+            </div>
+            <div className="text-center">
+              <div className="text-xl font-bold text-gray-800">{stats.anonymous_submitted ?? 0}</div>
+              <div className="text-xs text-gray-400">匿名作答</div>
+            </div>
+            <p className="text-xs text-gray-400 self-center max-w-xs leading-relaxed">
+              匿名问卷不建立名单，人头统计不适用；完成情况以实际提交的作答为准。
+            </p>
+          </div>
+        ) : (
           <div className="flex gap-6 mt-3">
             <div className="text-center">
               <div className="text-xl font-bold text-gray-800">{stats.total}</div>
@@ -197,7 +259,7 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
               <div className="text-xs text-gray-400">完成率</div>
             </div>
           </div>
-        )}
+        ))}
       </div>
 
       {/* Sub-tabs */}
@@ -305,6 +367,12 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
 
       {activeTab === 'participants' && (
         <div className="space-y-4">
+          {isCustom && p.anonymous && (
+            <div className="bg-blue-50 border border-blue-100 rounded-xl px-4 py-3 text-sm text-blue-800 leading-relaxed">
+              匿名问卷不建立名单：作答以「匿名」记录，不会出现在参与者列表。
+              已完成 <strong>{stats?.submitted_responses ?? 0}</strong> 份，请到「作答结果」查看时间与内容。
+            </div>
+          )}
           {isCustom && !p.anonymous && (
             <RosterImport surveyKey={surveyId} onImported={refresh} />
           )}
@@ -333,7 +401,12 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
       )}
 
       {activeTab === 'results' && (
-        <ResultsView responses={responses} onViewReport={onViewReport} />
+        <ResultsView
+          responses={responses}
+          surveyTemplate={p.template}
+          onViewResponse={openResponse}
+          onViewReport={onViewReport}
+        />
       )}
 
       {activeTab === 'stats' && isCustom && (
@@ -397,7 +470,7 @@ function TrackingView({ stats, participants }: { stats: SurveyStats; participant
             {recentCompletions.map(p => (
               <div key={p._key} className="flex items-center justify-between py-1">
                 <span className="text-sm text-gray-700">{p.properties.name}</span>
-                <span className="text-xs text-gray-400">{new Date(p.properties.completed_at!).toLocaleString('zh-CN')}</span>
+                <span className="text-xs text-gray-400">{formatServerTime(p.properties.completed_at)}</span>
               </div>
             ))}
           </div>
@@ -408,7 +481,14 @@ function TrackingView({ stats, participants }: { stats: SurveyStats; participant
 }
 
 
-function ResultsView({ responses, onViewReport }: { responses: SurveyResponse[]; onViewReport: (key: string) => void }) {
+function ResultsView({
+  responses, surveyTemplate, onViewResponse, onViewReport,
+}: {
+  responses: SurveyResponse[];
+  surveyTemplate: string;
+  onViewResponse: (key: string) => void;
+  onViewReport: (key: string) => void;
+}) {
   const submitted = responses.filter(r => r.properties.status === 'submitted');
 
   if (submitted.length === 0) {
@@ -434,11 +514,16 @@ function ResultsView({ responses, onViewReport }: { responses: SurveyResponse[];
           {submitted.map(r => {
             const p = r.properties;
             const isValid = p.consistency?.is_valid !== false;
+            // 按作答自身的模板分流：问卷模板被改过之后，历史 OPI 作答不能被
+            // 送进通用详情，自定义作答也不能被送进 OPI 报告。
+            const isOpi = (p.template || surveyTemplate) === 'opi';
             return (
               <tr key={r._key} className="border-b border-gray-50 hover:bg-gray-50">
                 <td className="px-4 py-2 text-gray-800">{p.participant_name}</td>
                 <td className="px-4 py-2 text-gray-500">
-                  {p.submitted_at ? new Date(p.submitted_at).toLocaleString('zh-CN') : '-'}
+                  <span title={p.submitted_at ? undefined : '旧数据无提交时间，显示开始作答时间'}>
+                    {formatServerTime(p.submitted_at || p.started_at)}
+                  </span>
                 </td>
                 <td className="px-4 py-2">
                   <span className={`text-xs px-2 py-0.5 rounded-full ${isValid ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
@@ -447,10 +532,10 @@ function ResultsView({ responses, onViewReport }: { responses: SurveyResponse[];
                 </td>
                 <td className="px-4 py-2 text-right">
                   <button
-                    onClick={() => onViewReport(r._key)}
+                    onClick={() => (isOpi ? onViewReport(r._key) : onViewResponse(r._key))}
                     className="text-xs text-blue-600 hover:text-blue-800"
                   >
-                    查看报告
+                    {isOpi ? '查看报告' : '查看作答'}
                   </button>
                 </td>
               </tr>

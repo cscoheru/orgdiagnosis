@@ -423,3 +423,36 @@ Word 底稿里的 `A1`/`A2`/`F9a` 是作者分类用的。原实现在填写页*
 - 未做：**未跑 E2E**（本地未起后端+ArangoDB）；「可用 V3.3 跑通全流程」仍以真实环境手测为准。
 - 遗留风险：`AUTH_ENABLED` 默认 false，后台 API 无项目级 ownership 校验；`_base_url()` 可能退回 `request.base_url`，部署须设 `FRONTEND_URL`；`backend/data/assessment/opi_questions.json` 与 `opi_report_mappings.json` 被 gitignore 未入库，缺失时代码会抛带部署指引的 RuntimeError，**部署必须单独 ship 这两个文件**；分页是正确性修复不是性能重构（过滤仍在 Python 侧）；response 查找/创建无数据库唯一约束，极端并发下仍可能重复。
 
+
+### 手机端填写与 OPI / 问卷隔离（2026-11-28 第三轮）
+
+**触发**：手机端完成匿名作答后，参与者列表看不到、结果表没有提交时间，点「查看」进了 OPI 报告；同时提出链接隐藏域名、一屏一题、大字号等手机端要求。
+
+**根因与修法**
+
+| 问题 | 根因 | 修法 |
+|------|------|------|
+| 匿名作答没有提交时间 | `create_or_update_response` 只在「更新已有作答」分支写 `submitted_at`；匿名首次提交走「创建即 submitted」分支 | 创建分支同样写入；历史数据由前端回退到 `started_at` 并标注 |
+| 有 1 份作答却显示完成 0 | 统计只数 `Assessment_Participant`，匿名不建名单 | `compute_survey_stats` 增补 `submitted_responses` / `anonymous_submitted`；匿名问卷头部改看这两项 |
+| 点作答进 OPI | `AssessmentOverview` 无条件渲染 OPI 统计/团队/报告，且点击固定调 `OPIReportViewer` | 只在项目存在 `template='opi'` 问卷时渲染 OPI 面板；自定义问卷走新的 `ResponseDetailView`；按**作答自身** `template` 分流 |
+| 匿名问卷「完成追踪」恒 0% | `completion_rate` 基于参与者 | 匿名问卷直接隐藏「完成追踪」tab |
+| 手机端一屏多题、需要滚动 | 长列表式表单 | `SurveyFillForm` 重写为分步：一屏一题、题干 18px、选项 16px、点击区 ≥44px；矩阵题列标题改图例 + 编号按钮，不再横向滚动；≥7 个选项自动收紧行高 |
+| 时区偏 8 小时 | 后端 `utcnow().isoformat()` 无时区，前端按本地解析 | 新增 `lib/utils/datetime.ts`，无时区串按 UTC 解析；结果表、详情、追踪、问卷列表统一使用 |
+| 链接暴露内部域名 | 链接根地址固定取 `FRONTEND_URL` | 新增 `PUBLIC_SURVEY_BASE_URL`（优先于 `FRONTEND_URL`），可指向中性短域名；同时校验 scheme/主机名/端口，可选 `PUBLIC_SURVEY_ALLOWED_HOSTS` 白名单 |
+
+**数据正确性与隐私加固（审查后补）**
+
+- 条件隐藏题的答案在 `grade_submission` 里按 `visible_ids` 裁掉后再校验/计分/落库。可见性改为**迭代到稳定**（前后端同一套算法）：Q3 依赖 Q2、Q2 被 Q1 隐藏时，Q3 也会一并隐藏，避免「计分了却在详情页看不见」；先答分支题再改门控题也不能再用隐藏答案影响维度分。
+- 匿名身份字段只保留问卷声明项，强制为 ≤200 字符的字符串，并校验枚举选项；对象/数组/超长值不再进入 `participant_name`、导出或报表。
+- 匿名共享链接强制要求 `anonymous=true`：署名问卷不能生成/使用共享链接，避免匿名作答污染署名问卷的完成度与分层。
+- 匿名草稿改用 `sessionStorage`：共用设备换人/换标签页后不会看到前一个人的答案与身份。
+
+**本轮验证**：后端 `pytest -k survey` **109 passed**（新增：创建即提交写入 `submitted_at`、匿名/人头两套统计口径、隐藏答案裁剪、链接根地址非法值拒绝、匿名身份净化、元模型声明 `submitted_at`）；前端 `tsc` 源码 0 报错、改动文件 eslint 0 error。
+
+**既有风险（本轮未修，需单独立项）**
+
+1. **后台问卷接口无鉴权**：`AUTH_ENABLED` 默认 false，且前端 `apiFetch` 不带 JWT；任何人可直接枚举 `GET /assessment/surveys/{key}/responses` 读取姓名、身份与答案，`PATCH/DELETE` 同样开放。开启鉴权前不应把管理端暴露到公网。
+2. **统计与列表全表扫描**：`compute_survey_stats` / `list_responses` 按 `model_key` 分页扫全表后在 Python 过滤；`_OBJECTS_MAX=100_000` 会静默截断，超大库下统计偏小，甚至让「有作答不许删」守卫失效。需要给 `sys_objects(survey_id)` 建索引并下推过滤。
+3. **并发/重复提交无唯一约束**：`(survey_id, participant_key)` 没有唯一索引，双标签页或超时重试会产生重复作答；名单重复导入也会重复建人。
+4. **截止日期只在页面展示**：服务端不拒绝过期提交，需在公共 GET/提交处比较 `deadline`。
+5. **匿名可重复提交**：每次生成新的 `anon_*` key，限流只限次数不去重。

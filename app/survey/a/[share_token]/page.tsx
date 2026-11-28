@@ -68,6 +68,9 @@ export default function AnonymousSurveyPage() {
       questions={data.questions}
       identityFields={data.collect_identity}
       draftKey={`survey_draft_anon_${shareToken}`}
+      // 匿名链接常被转发到共用设备：用 sessionStorage，换人/换标签页即失效，
+      // 避免后一个填答人看到前一个人的答案与身份。
+      draftStorage="session"
       onSubmit={async (answers: SurveyAnswers, identity) => {
         await submitAnonymousSurvey(shareToken, answers, identity);
         setSubmitted(true);

@@ -178,7 +178,13 @@ export interface SurveyResponse {
     participant_name: string;
     template: string;
     status: 'in_progress' | 'submitted';
-    answers: Record<string, { most: number; least: number }>;
+    /**
+     * OPI 是 {most, least}，通用问卷是 AnswerValue
+     * （单选 string / 多选 string[] / 矩阵 Record<行, 列> / 主观 string）。
+     */
+    answers: Record<string, unknown>;
+    /** 匿名问卷让访客自填的身份字段 */
+    identity?: Record<string, unknown>;
     converted_scores?: Record<string, number>;
     consistency?: OPIProfile['properties']['consistency'];
     dimension_scores?: Record<string, number>;
@@ -199,6 +205,10 @@ export interface SurveyStats {
   completed: number;
   completion_rate: number;
   by_department: Record<string, { total: number; completed: number }>;
+  /** 实际收到的已提交作答数（含匿名），与人头统计是两套口径 */
+  submitted_responses?: number;
+  /** 其中匿名作答数 */
+  anonymous_submitted?: number;
 }
 
 export interface PublicSurveyData {

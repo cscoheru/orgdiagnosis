@@ -802,6 +802,10 @@ def create_or_update_response(survey_key: str, project_id: str,
             "answers": answers,
             "started_at": now,
         }
+        # 匿名首次提交是「创建即 submitted」，不经过下面的更新分支。
+        # 漏这一行会让匿名作答永远没有提交时间（结果表显示“-”）。
+        if status == "submitted":
+            props["submitted_at"] = now
         props.update(extra_props or {})
         return svc.create_object(ObjectCreate(model_key="Assessment_Response", properties=props))
 
@@ -878,6 +882,21 @@ def compute_survey_stats(survey_key: str) -> dict:
     in_progress = sum(1 for p in participants if p.get("properties", {}).get("status") == "in_progress")
     completed = sum(1 for p in participants if p.get("properties", {}).get("status") == "completed")
 
+    # 人头统计（participants）与作答统计（responses）是两套口径：
+    # 匿名问卷不建参与者，只看 participants 会显示 0 人完成，而结果表里明明有作答。
+    responses = [
+        r for r in _iter_objects(_get_svc(), "Assessment_Response")
+        if r.get("properties", {}).get("survey_id") == survey_key
+    ]
+    submitted_responses = sum(
+        1 for r in responses if r.get("properties", {}).get("status") == "submitted"
+    )
+    anonymous_submitted = sum(
+        1 for r in responses
+        if r.get("properties", {}).get("status") == "submitted"
+        and str(r.get("properties", {}).get("participant_key") or "").startswith("anon_")
+    )
+
     by_dept: dict[str, dict] = {}
     for p in participants:
         props = p.get("properties", {})
@@ -895,6 +914,8 @@ def compute_survey_stats(survey_key: str) -> dict:
         "completed": completed,
         "completion_rate": round(completed / total, 3) if total > 0 else 0,
         "by_department": by_dept,
+        "submitted_responses": submitted_responses,
+        "anonymous_submitted": anonymous_submitted,
     }
 
 

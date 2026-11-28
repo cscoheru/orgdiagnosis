@@ -13,6 +13,12 @@ interface Props {
   error?: boolean;
 }
 
+/**
+ * 手机优先的题型渲染。
+ *
+ * 字号与点击区域按「一屏一题」放大：题干 18px、选项 16px、可点区域 ≥ 44px。
+ * 选项 ≥ 7 个时自动换成紧凑行距，保证 8 个选项仍能在一屏内全部露出。
+ */
 export default function QuestionRenderer({
   question, value, onChange, numberLabel, showIdBadge = false, error,
 }: Props) {
@@ -25,11 +31,11 @@ export default function QuestionRenderer({
         error ? 'border-[#B23A2E]' : 'border-transparent'
       }`}
     >
-      <div className="flex items-start gap-2 mb-3">
+      <div className="flex items-start gap-2 mb-4">
         {showIdBadge && (
-          <span className="text-xs font-mono text-gray-400 mt-0.5 flex-shrink-0">{question.id}</span>
+          <span className="text-sm font-mono text-gray-400 mt-1 flex-shrink-0">{question.id}</span>
         )}
-        <h3 className="text-sm font-semibold text-gray-800 leading-relaxed">
+        <h3 className="text-lg font-semibold text-gray-900 leading-relaxed">
           {numberLabel && <span className="text-gray-400 mr-1">{numberLabel}.</span>}
           {question.title}
           {question.required && <span className="text-[#B23A2E] ml-1">*</span>}
@@ -37,10 +43,12 @@ export default function QuestionRenderer({
       </div>
 
       {question.description && (
-        <p className="text-xs text-gray-500 mb-3 whitespace-pre-line">{question.description}</p>
+        <p className="text-sm text-gray-500 mb-4 whitespace-pre-line leading-relaxed">
+          {question.description}
+        </p>
       )}
 
-      {error && <p className="text-xs text-[#B23A2E] mb-2">此题必答</p>}
+      {error && <p className="text-sm text-[#B23A2E] mb-3">此题必答</p>}
 
       {(type === 'single' || type === 'gate') && (
         <ChoiceList
@@ -96,11 +104,22 @@ export default function QuestionRenderer({
   );
 }
 
+/** 7 个以上选项时收紧行高，8 个选项仍能一屏放下。 */
+function optionClass(count: number, active: boolean, disabled = false): string {
+  const dense = count >= 7;
+  const base = `w-full flex items-center gap-3 px-3.5 rounded-xl border text-left transition-colors min-h-[44px] ${
+    dense ? 'py-2 text-[15px]' : 'py-3 text-base'
+  }`;
+  if (disabled) return `${base} border-gray-100 text-gray-300`;
+  if (active) return `${base} border-[#1C1C1C] bg-gray-50 font-medium text-gray-900`;
+  return `${base} border-gray-200 text-gray-800 active:border-gray-400`;
+}
+
 function ChoiceList({
   options, value, onSelect,
 }: { options: QuestionOption[]; value: string; onSelect: (v: string) => void }) {
   return (
-    <div className="space-y-1.5">
+    <div className={options.length >= 7 ? 'space-y-1.5' : 'space-y-2.5'}>
       {options.map((option) => {
         const active = value === option.value;
         return (
@@ -108,16 +127,12 @@ function ChoiceList({
             key={option.value}
             type="button"
             onClick={() => onSelect(option.value)}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border text-left text-sm transition-colors ${
-              active
-                ? 'border-[#1C1C1C] bg-gray-50 font-medium text-gray-900'
-                : 'border-gray-200 text-gray-700 hover:border-gray-300'
-            }`}
+            className={optionClass(options.length, active)}
           >
-            <span className={`w-4 h-4 rounded-full border-2 flex-shrink-0 ${
+            <span className={`w-5 h-5 rounded-full border-2 flex-shrink-0 ${
               active ? 'border-[#1C1C1C] bg-[#1C1C1C]' : 'border-gray-300'
             }`} />
-            <span className="flex-1">{option.label}</span>
+            <span className="flex-1 leading-snug">{option.label}</span>
           </button>
         );
       })}
@@ -129,7 +144,7 @@ function ScaleRow({
   options, value, onSelect,
 }: { options: QuestionOption[]; value: string; onSelect: (v: string) => void }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <div className="grid grid-cols-2 gap-2">
       {options.map((option) => {
         const active = value === option.value;
         return (
@@ -137,10 +152,10 @@ function ScaleRow({
             key={option.value}
             type="button"
             onClick={() => onSelect(option.value)}
-            className={`px-2 py-2 rounded-lg border text-xs leading-snug transition-colors ${
+            className={`px-3 py-3 rounded-xl border text-sm leading-snug transition-colors ${
               active
                 ? 'border-[#1C1C1C] bg-[#1C1C1C] text-white'
-                : 'border-gray-200 text-gray-600 hover:border-gray-400'
+                : 'border-gray-200 text-gray-700 active:border-gray-400'
             }`}
           >
             {option.label}
@@ -171,9 +186,9 @@ function MultiChoice({
   return (
     <div>
       {maxSelect ? (
-        <p className="text-xs text-gray-400 mb-2">最多选择 {maxSelect} 项（已选 {value.length}）</p>
+        <p className="text-sm text-gray-400 mb-2">最多选择 {maxSelect} 项（已选 {value.length}）</p>
       ) : null}
-      <div className="space-y-1.5">
+      <div className={options.length >= 7 ? 'space-y-1.5' : 'space-y-2.5'}>
         {options.map((option) => {
           const active = value.includes(option.value);
           const disabled = !active && !!maxSelect && value.length >= maxSelect;
@@ -183,20 +198,14 @@ function MultiChoice({
               type="button"
               onClick={() => toggle(option.value)}
               disabled={disabled}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border text-left text-sm transition-colors ${
-                active
-                  ? 'border-[#1C1C1C] bg-gray-50 font-medium text-gray-900'
-                  : disabled
-                    ? 'border-gray-100 text-gray-300'
-                    : 'border-gray-200 text-gray-700 hover:border-gray-300'
-              }`}
+              className={optionClass(options.length, active, disabled)}
             >
-              <span className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center ${
+              <span className={`w-5 h-5 rounded border-2 flex-shrink-0 flex items-center justify-center ${
                 active ? 'border-[#1C1C1C] bg-[#1C1C1C]' : 'border-gray-300'
               }`}>
-                {active && <span className="text-white text-[10px] leading-none">✓</span>}
+                {active && <span className="text-white text-xs leading-none">✓</span>}
               </span>
-              <span className="flex-1">{option.label}</span>
+              <span className="flex-1 leading-snug">{option.label}</span>
             </button>
           );
         })}
@@ -225,10 +234,10 @@ function RankList({
 
   return (
     <div>
-      <p className="text-xs text-gray-400 mb-2">
+      <p className="text-sm text-gray-400 mb-2">
         按重要程度依次点击，最多 {limit} 项（已选 {value.length}）
       </p>
-      <div className="space-y-1.5">
+      <div className={options.length >= 7 ? 'space-y-1.5' : 'space-y-2.5'}>
         {options.map((option) => {
           const order = value.indexOf(option.value);
           const active = order >= 0;
@@ -239,20 +248,14 @@ function RankList({
               type="button"
               onClick={() => toggle(option.value)}
               disabled={disabled}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border text-left text-sm transition-colors ${
-                active
-                  ? 'border-[#1C1C1C] bg-gray-50 font-medium text-gray-900'
-                  : disabled
-                    ? 'border-gray-100 text-gray-300'
-                    : 'border-gray-200 text-gray-700 hover:border-gray-300'
-              }`}
+              className={optionClass(options.length, active, disabled)}
             >
-              <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs flex-shrink-0 ${
+              <span className={`w-7 h-7 rounded-full flex items-center justify-center text-sm flex-shrink-0 ${
                 active ? 'bg-[#1C1C1C] text-white' : 'bg-gray-100 text-gray-400'
               }`}>
                 {active ? order + 1 : '·'}
               </span>
-              <span className="flex-1">{option.label}</span>
+              <span className="flex-1 leading-snug">{option.label}</span>
             </button>
           );
         })}
@@ -261,6 +264,10 @@ function RankList({
   );
 }
 
+/**
+ * 矩阵题：列标题放上方图例，行内只放编号按钮。
+ * 原实现用横向滚动表格，手机上右侧列常常被藏住，填答人以为没有这一列。
+ */
 function MatrixGrid({
   rows, columns, value, onChange,
 }: {
@@ -272,43 +279,47 @@ function MatrixGrid({
   const set = (row: string, col: string) => onChange({ ...value, [row]: col });
 
   return (
-    <div className="overflow-x-auto -mx-1 px-1">
-      <table className="w-full text-xs border-separate border-spacing-0">
-        <thead>
-          <tr>
-            <th className="text-left font-normal text-gray-400 pb-2 pr-2 min-w-[9rem]" />
-            {columns.map((col) => (
-              <th key={col.value} className="font-normal text-gray-500 pb-2 px-1 align-bottom">
-                <span className="block leading-tight w-14 mx-auto text-center">{col.label}</span>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.value} className="border-t border-gray-100">
-              <td className="py-2 pr-2 text-gray-700 leading-snug">{row.label}</td>
-              {columns.map((col) => {
+    <div>
+      {columns.length > 0 && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 mb-3">
+          {columns.map((col, index) => (
+            <span key={col.value} className="text-xs text-gray-500 leading-snug">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded bg-gray-100 text-gray-500 text-[10px] mr-1">
+                {index + 1}
+              </span>
+              {col.label}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="space-y-1.5">
+        {rows.map((row) => (
+          <div key={row.value} className="rounded-xl border border-gray-100 px-2 py-2">
+            <p className="text-[14px] text-gray-800 leading-snug mb-1.5">{row.label}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {columns.map((col, index) => {
                 const active = value[row.value] === col.value;
                 return (
-                  <td key={col.value} className="text-center align-middle">
-                    <button
-                      type="button"
-                      onClick={() => set(row.value, col.value)}
-                      aria-label={`${row.label} - ${col.label}`}
-                      className={`w-6 h-6 rounded-full border-2 inline-flex items-center justify-center ${
-                        active ? 'border-[#1C1C1C] bg-[#1C1C1C]' : 'border-gray-300 hover:border-gray-400'
-                      }`}
-                    >
-                      {active && <span className="w-2 h-2 rounded-full bg-white" />}
-                    </button>
-                  </td>
+                  <button
+                    key={col.value}
+                    type="button"
+                    onClick={() => set(row.value, col.value)}
+                    aria-label={`${row.label} - ${col.label}`}
+                    aria-pressed={active}
+                    className={`h-11 min-w-[44px] flex-1 rounded-lg border text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-[#1C1C1C] bg-[#1C1C1C] text-white'
+                        : 'border-gray-200 text-gray-600 active:border-gray-400'
+                    }`}
+                  >
+                    {index + 1}
+                  </button>
                 );
               })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -322,8 +333,8 @@ function TextInput({
         value={value}
         maxLength={maxChars}
         onChange={(e) => onChange(e.target.value)}
-        rows={4}
-        className="w-full text-sm border border-gray-200 rounded-lg p-3 focus:outline-none focus:border-gray-400 resize-y"
+        rows={3}
+        className="w-full text-base border border-gray-200 rounded-xl p-3 focus:outline-none focus:border-gray-400 resize-y"
         placeholder="请填写（可不答）"
       />
       {maxChars ? (

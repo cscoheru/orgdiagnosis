@@ -768,6 +768,9 @@ def api_public_submit(invite_token: str, data: dict):
     if grade["errors"]:
         raise HTTPException(422, "；".join(grade["errors"][:10]))
 
+    # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
+    answers = grade["answers"]
+
     response = create_or_update_response(
         survey_key=survey_key,
         project_id=project_id,

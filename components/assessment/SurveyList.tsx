@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { publishSurvey, closeSurvey, deleteSurvey } from '@/lib/api/assessment-api';
+import { formatServerDate } from '@/lib/utils/datetime';
 import type { Survey } from '@/types/assessment';
 
 interface Props {
@@ -95,7 +96,7 @@ export default function SurveyList({ surveys, onRefresh, onSelect, onCreateClick
                   <p className="text-xs text-gray-400 line-clamp-1">{p.description}</p>
                 )}
                 <p className="text-xs text-gray-400 mt-1">
-                  创建于 {new Date(p.created_at).toLocaleDateString('zh-CN')}
+                  创建于 {formatServerDate(p.created_at)}
                 </p>
               </div>
 

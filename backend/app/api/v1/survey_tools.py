@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import os
-from urllib.parse import quote
+import re
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -34,13 +35,99 @@ async def _read_upload(file: UploadFile) -> bytes:
     return data
 
 
+_HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+
+
+def _safe_public_base_url(value: str | None) -> str | None:
+    """校验对外链接根地址。
+
+    只允许 http/https；禁止 URL 凭据、控制字符和非法主机名，避免把
+    `javascript:`、CRLF 或任意钓鱼域名拼进发给受访者的链接。
+
+    可选白名单 `PUBLIC_SURVEY_ALLOWED_HOSTS`（逗号分隔）：管理端可以自定义
+    对外域名（例如换成中性短域名），但只有白名单里的主机才允许出站。
+    """
+    if not value:
+        return None
+    candidate = value.strip()
+    if not candidate or any(ch in candidate for ch in "\r\n\t"):
+        return None
+    # 允许只填域名：默认补 https://
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    try:
+        parsed = urlparse(candidate)
+        parsed.port  # 畸形 IPv6 / 非法端口会在这里抛 ValueError，必须转成 400
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    host = parsed.hostname.lower()
+    if not _HOST_RE.match(host):
+        return None
+    allowed = {
+        item.strip().lower()
+        for item in os.getenv("PUBLIC_SURVEY_ALLOWED_HOSTS", "").split(",")
+        if item.strip()
+    }
+    if allowed and host not in allowed:
+        return None
+    return candidate.rstrip("/")
+
+
+def _clean_identity(raw: dict, collect_identity: list[dict]) -> dict[str, str]:
+    """只保留问卷声明的身份字段，并强制为长度受限的字符串。
+
+    匿名身份会进入 participant_name、导出和报表。允许对象/数组或超长字符串
+    会让结果页渲染崩溃，也会污染导出文件。
+    """
+    specs: dict[str, dict] = {}
+    for spec in collect_identity or []:
+        if not isinstance(spec, dict):
+            continue
+        key = str(spec.get("id") or spec.get("field") or "")
+        if key:
+            specs[key] = spec
+
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_value in (raw or {}).items():
+        key = str(raw_key)
+        spec = specs.get(key)
+        if not spec or raw_value is None or isinstance(raw_value, (dict, list, bool)):
+            continue
+        text = str(raw_value).strip()[:200]
+        if not text:
+            continue
+        options = spec.get("options")
+        if isinstance(options, list) and options:
+            allowed = {str(option) for option in options}
+            if text not in allowed:
+                continue
+        cleaned[key] = text
+    return cleaned
+
+
 def _base_url(request: Request, override: str | None = None) -> str:
-    """对外链接的根地址。优先用显式参数，其次 FRONTEND_URL，最后退回请求来源。"""
+    """对外链接的根地址。
+
+    优先级：显式参数 → PUBLIC_SURVEY_BASE_URL → FRONTEND_URL → 请求来源。
+    `PUBLIC_SURVEY_BASE_URL` 专供问卷对外链接：可以指向一个中性的短域名，
+    避免把内部系统域名（org-diagnosis.xxx）直接发给受访者。
+
+    显式参数非法时直接 400，而不是静默回退：把错误藏起来会让用户以为
+    自己设置的中性域名生效了。
+    """
     if override:
-        return override.rstrip("/")
-    configured = os.getenv("FRONTEND_URL", "").strip()
-    if configured:
-        return configured.rstrip("/")
+        safe = _safe_public_base_url(override)
+        if not safe:
+            raise HTTPException(400, "链接根地址必须是 http(s) 域名（可在 PUBLIC_SURVEY_ALLOWED_HOSTS 中加入白名单）")
+        return safe
+    for key in ("PUBLIC_SURVEY_BASE_URL", "FRONTEND_URL"):
+        safe = _safe_public_base_url(os.getenv(key, ""))
+        if safe:
+            return safe
     return str(request.base_url).rstrip("/")
 
 
@@ -174,6 +261,13 @@ def api_links(key: str, request: Request, base_url: str | None = Query(None)):
 
 @router.post("/assessment/surveys/{key}/share", summary="生成/获取匿名共享链接")
 def api_share(key: str, request: Request):
+    from app.services.assessment_service import get_survey
+
+    survey = get_survey(key)
+    if not survey:
+        raise HTTPException(404, "问卷不存在")
+    if not survey.get("properties", {}).get("anonymous"):
+        raise HTTPException(400, "署名问卷使用个人链接，只有匿名问卷才生成共享链接")
     try:
         return ops.ensure_share_token(key, _base_url(request))
     except ValueError as exc:
@@ -248,6 +342,10 @@ def api_anonymous_get(share_token: str):
     if not survey:
         raise HTTPException(404, "链接无效")
     props = survey.get("properties", {})
+    # 共享链接只属于匿名问卷：否则署名问卷也会收到不带身份的作答，
+    # 完成度、分层和名单统计全部失真。
+    if not props.get("anonymous"):
+        raise HTTPException(403, "该问卷不是匿名问卷，请使用个人邀请链接作答")
     if props.get("status") == "closed":
         raise HTTPException(410, "问卷已关闭")
     if props.get("status") != "published":
@@ -277,6 +375,8 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     if not survey:
         raise HTTPException(404, "链接无效")
     props = survey.get("properties", {})
+    if not props.get("anonymous"):
+        raise HTTPException(403, "该问卷不是匿名问卷，请使用个人邀请链接作答")
     if props.get("status") == "closed":
         # 与 GET 引导页一致：关闭是 410，未发布是 403
         raise HTTPException(410, "问卷已关闭")
@@ -286,17 +386,9 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     answers = data.get("answers") or {}
     questions = props.get("questions") or []
     collect_identity = props.get("collect_identity") or []
-    # 只保留问卷**声明要收集**的身份字段。原样落库会把访客塞进来的任意键
-    # （手机号、openid…）一起存下，与匿名问卷"不存可识别信息"的承诺冲突。
-    raw_identity = data.get("identity") or {}
-    declared = {
-        str(spec.get("id") or spec.get("field"))
-        for spec in collect_identity if isinstance(spec, dict)
-    } - {"None"}
-    identity = {
-        k: v for k, v in raw_identity.items()
-        if k in declared and v not in (None, "", [], {})
-    }
+    # 只保留问卷**声明要收集**的身份字段，并强制为标量字符串：原样落库会把
+    # 访客塞进来的任意键/对象一起存下，污染导出，甚至让结果页渲染崩溃。
+    identity = _clean_identity(data.get("identity") or {}, collect_identity)
     if not questions:
         raise HTTPException(400, "问卷没有题目")
 
@@ -306,6 +398,9 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     )
     if grade["errors"]:
         raise HTTPException(422, "；".join(grade["errors"][:10]))
+
+    # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
+    answers = grade["answers"]
 
     # 匿名：participant_key 用随机值，不建 participant 行。
     # participant_name 只有在问卷声明收集 name 字段时才可能非空，其余情况恒为“匿名”。

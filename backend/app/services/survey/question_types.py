@@ -167,19 +167,34 @@ def visible_questions(
     """按当前作答计算应显示的题目列表（保持原顺序）。
 
     章节条件与题目条件是 AND 关系：章节不满足则整节隐藏，不再看题目条件。
+
+    可见性要迭代到稳定：条件可以链式引用（Q3 依赖 Q2，而 Q2 被 Q1 隐藏）。
+    只看原始 answers 会留下 Q3——它随后被计分，但详情页又因为 Q2 已不可见
+    而把 Q3 隐藏，出现「计分了却看不见」。迭代时只把当前可见题的答案喂给
+    条件求值，隐藏题的答案视为不存在。
     """
     section_by_id = {s["id"]: s for s in (sections or []) if s.get("id")}
-    visible = []
+    current_ids = {q["id"] for q in questions if q.get("id")}
+    result = list(questions)
 
-    for q in questions:
-        section = section_by_id.get(q.get("section_id"))
-        if section and not eval_condition(section.get("condition"), answers):
-            continue
-        if q.get("condition") and not eval_condition(q["condition"], answers):
-            continue
-        visible.append(q)
+    # 正常 DAG 1~2 轮收敛；上限防止互相引用的畸形条件把请求拖死。
+    for _ in range(len(questions) + 1):
+        restricted = {k: v for k, v in answers.items() if k in current_ids}
+        visible = []
+        for q in questions:
+            section = section_by_id.get(q.get("section_id"))
+            if section and not eval_condition(section.get("condition"), restricted):
+                continue
+            if q.get("condition") and not eval_condition(q["condition"], restricted):
+                continue
+            visible.append(q)
+        result = visible
+        next_ids = {q["id"] for q in visible if q.get("id")}
+        if next_ids == current_ids:
+            break
+        current_ids = next_ids
 
-    return visible
+    return result
 
 
 def visible_ids(questions: list[dict], sections: list[dict] | None, answers: dict) -> set[str]:

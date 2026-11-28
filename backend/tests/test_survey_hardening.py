@@ -16,6 +16,7 @@ from app.services import assessment_service as svc_module  # noqa: E402
 from app.services.assessment_service import (  # noqa: E402
     _iter_objects,
     close_survey,
+    compute_survey_stats,
     create_or_update_response,
     delete_survey,
     get_participant_by_token,
@@ -26,7 +27,8 @@ from app.services.assessment_service import (  # noqa: E402
 from app.middleware.auth import is_public_path  # noqa: E402
 from app.services.survey.docx_parser import parse_docx  # noqa: E402
 from app.services.survey.exporter import to_csv, to_text, to_xlsx  # noqa: E402
-from app.services.survey.ops import apply_docx_import, check_questionnaire  # noqa: E402
+from app.services.survey.ops import apply_docx_import, check_questionnaire, grade_submission  # noqa: E402
+from app.api.v1.survey_tools import _clean_identity, _safe_public_base_url  # noqa: E402
 from app.services.survey.question_types import completion, validate_answers  # noqa: E402
 from app.services.survey.roster import _bounded_rows, parse_roster  # noqa: E402
 from app.services.survey.scoring import score_response  # noqa: E402
@@ -146,6 +148,37 @@ def test_in_progress_response_can_still_be_submitted(install):
     assert result["properties"]["answers"] == {"A1": "4"}
     assert result["properties"]["submitted_at"]
     assert len(fake.writes) == 1
+
+
+def test_new_submitted_response_gets_submitted_at(install):
+    """匿名首次提交是「创建即 submitted」，不经过更新分支，也必须写提交时间。"""
+    install(FakeSvc([]))
+    result = create_or_update_response(
+        survey_key="S1", project_id="proj", participant_key="anon_abc",
+        participant_name="匿名", template="custom",
+        answers={"A1": "4"}, status="submitted",
+    )
+    assert result["properties"]["status"] == "submitted"
+    assert result["properties"]["started_at"]
+    assert result["properties"]["submitted_at"]
+
+
+def test_stats_count_anonymous_submissions_separately(install):
+    """匿名问卷没有参与者，完成情况必须从作答记录里算。"""
+    install(FakeSvc([
+        _obj("r1", "Assessment_Response", survey_id="S1",
+             participant_key="anon_a", status="submitted"),
+        _obj("r2", "Assessment_Response", survey_id="S1",
+             participant_key="anon_b", status="in_progress"),
+        _obj("r3", "Assessment_Response", survey_id="S2",
+             participant_key="anon_c", status="submitted"),
+        _obj("p1", "Assessment_Participant", survey_id="S1",
+             name="张三", status="invited"),
+    ]))
+    stats = compute_survey_stats("S1")
+    assert stats["total"] == 1                    # 人头口径
+    assert stats["submitted_responses"] == 1      # 作答口径，只算本问卷
+    assert stats["anonymous_submitted"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -544,3 +577,67 @@ def test_import_rejects_bad_numbering(install):
     install(FakeSvc([_obj("s1", "Assessment_Survey", status="draft", template="custom")]))
     with pytest.raises(ValueError, match="sequential"):
         apply_docx_import("s1", _minimal_import_payload(numbering="roman"))
+
+
+# ---------------------------------------------------------------------------
+# 条件隐藏题不计分 / 对外链接与匿名身份净化
+# ---------------------------------------------------------------------------
+
+def test_hidden_answers_are_dropped_before_scoring():
+    """先答分支题、再改门控题把它藏掉，隐藏答案不能继续参与计分。"""
+    questions = [
+        {"id": "Q1", "type": "single", "title": "是否带团队", "required": True,
+         "options": [{"value": "1", "label": "是"}, {"value": "2", "label": "否"}]},
+        {"id": "Q2", "type": "single", "title": "团队规模", "required": False,
+         "options": [{"value": "1", "label": "小"}, {"value": "2", "label": "大"}],
+         "condition": {"question_id": "Q1", "op": "in", "values": ["1"]}},
+    ]
+    grade = grade_submission(questions, [], None, {"Q1": "2", "Q2": "2"})
+    assert grade["errors"] == []
+    assert grade["answers"] == {"Q1": "2"}
+
+
+def test_public_base_url_rejects_unsafe_values():
+    assert _safe_public_base_url("https://s.example.com") == "https://s.example.com"
+    assert _safe_public_base_url("s.example.com") == "https://s.example.com"
+    assert _safe_public_base_url("javascript:alert(1)") is None
+    assert _safe_public_base_url("ftp://example.com") is None
+    assert _safe_public_base_url("https://evil.com\r\nX-Injected: 1") is None
+    assert _safe_public_base_url("https://user:pass@example.com") is None
+
+
+def test_clean_identity_keeps_only_declared_scalars():
+    specs = [
+        {"id": "dept", "options": ["销售部", "生产部"]},
+        {"id": "name"},
+    ]
+    assert _clean_identity(
+        {"dept": "销售部", "name": {"x": 1}, "phone": "13800000000"},
+        specs,
+    ) == {"dept": "销售部"}
+    assert _clean_identity({"dept": "未知部门"}, specs) == {}
+
+
+def test_response_meta_model_declares_submitted_at():
+    """白名单会静默丢弃未声明字段：删掉声明时这条测试必须先红。"""
+    from scripts.seed_meta_models import META_MODELS
+
+    response = next(m for m in META_MODELS if m["model_key"] == "Assessment_Response")
+    fields = {f["field_name"] for f in response["fields"]}
+    assert "submitted_at" in fields
+
+
+def test_chained_conditions_drop_downstream_answers():
+    """Q1 隐藏 Q2 后，依赖 Q2 的 Q3 也必须一起视为不可见。"""
+    questions = [
+        {"id": "Q1", "type": "single", "title": "带团队", "required": True,
+         "options": [{"value": "1", "label": "是"}, {"value": "2", "label": "否"}]},
+        {"id": "Q2", "type": "single", "title": "团队规模", "required": False,
+         "options": [{"value": "1", "label": "小"}, {"value": "2", "label": "大"}],
+         "condition": {"question_id": "Q1", "op": "in", "values": ["1"]}},
+        {"id": "Q3", "type": "single", "title": "管理年限", "required": False,
+         "options": [{"value": "1", "label": "短"}, {"value": "2", "label": "长"}],
+         "condition": {"question_id": "Q2", "op": "answered"}},
+    ]
+    grade = grade_submission(questions, [], None, {"Q1": "2", "Q2": "2", "Q3": "2"})
+    assert grade["answers"] == {"Q1": "2"}

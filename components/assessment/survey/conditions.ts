@@ -82,7 +82,12 @@ export function evalCondition(
   }
 }
 
-/** 章节条件与题目条件是 AND：章节不满足整节隐藏。 */
+/** 章节条件与题目条件是 AND：章节不满足整节隐藏。
+ *
+ * 与后端 `visible_questions` 保持同一套语义：可见性要迭代到稳定。
+ * 条件可以链式引用（Q3 依赖 Q2，而 Q2 被 Q1 隐藏）；只看原始 answers
+ * 会让 Q3 留在界面上，提交后又被后端裁掉，前后端口径不一致。
+ */
 export function visibleQuestions(
   questions: SurveyQuestion[],
   sections: SurveySection[] | undefined,
@@ -91,12 +96,29 @@ export function visibleQuestions(
   const sectionById = new Map(
     (sections || []).filter((s) => s.id).map((s) => [s.id, s]),
   );
-  return questions.filter((q) => {
-    const section = q.section_id ? sectionById.get(q.section_id) : undefined;
-    if (section && !evalCondition(section.condition, answers)) return false;
-    if (q.condition && !evalCondition(q.condition, answers)) return false;
-    return true;
-  });
+  let currentIds = new Set(questions.map((q) => q.id));
+  let result = questions;
+
+  for (let pass = 0; pass <= questions.length; pass += 1) {
+    const restricted: SurveyAnswers = {};
+    for (const [qid, value] of Object.entries(answers)) {
+      if (currentIds.has(qid)) restricted[qid] = value;
+    }
+    const visible = questions.filter((q) => {
+      const section = q.section_id ? sectionById.get(q.section_id) : undefined;
+      if (section && !evalCondition(section.condition, restricted)) return false;
+      if (q.condition && !evalCondition(q.condition, restricted)) return false;
+      return true;
+    });
+    result = visible;
+    const nextIds = new Set(visible.map((q) => q.id));
+    const stable = nextIds.size === currentIds.size
+      && [...nextIds].every((id) => currentIds.has(id));
+    if (stable) break;
+    currentIds = nextIds;
+  }
+
+  return result;
 }
 
 /** 题组抬头（如 F9，下辖 F9a/F9b/F9c）：只渲染成分段标题，不算题目。 */
