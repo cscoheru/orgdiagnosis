@@ -36,6 +36,7 @@ async def _read_upload(file: UploadFile) -> bytes:
 
 
 _HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+_DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 def _safe_public_base_url(value: str | None) -> str | None:
@@ -296,25 +297,6 @@ def api_export_tracking(key: str, request: Request,
                     headers={"Content-Disposition": _content_disposition(filename)})
 
 
-@router.get("/assessment/surveys/{key}/qrcode", summary="链接二维码（匿名 PNG / 署名 ZIP）")
-def api_qrcode(key: str, request: Request, base_url: str | None = Query(None)):
-    """匿名问卷返回共享链接 PNG；署名问卷返回每人的二维码 ZIP。
-
-    二维码编码的是对外链接（PUBLIC_SURVEY_BASE_URL），链接在问卷关闭/过期后
-    由作答页返回 410，因此二维码与问卷有效期一致。
-    """
-    try:
-        content, filename, media = ops.build_qr_bundle(key, _base_url(request, base_url))
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
-    return Response(content=content, media_type=media,
-                    headers={"Content-Disposition": _content_disposition(filename)})
-
-
-# ──────────────────────────────────────────────
-# 发送
-# ──────────────────────────────────────────────
-
 @router.get("/assessment/surveys/{key}/send/channels", summary="可用的发送通道")
 def api_send_channels(key: str):
     return {
@@ -352,7 +334,7 @@ def api_send_email(key: str, request: Request, data: dict):
 # ──────────────────────────────────────────────
 
 @router.get("/assessment/surveys/public/a/{share_token}", summary="匿名问卷作答引导页数据")
-def api_anonymous_get(share_token: str):
+def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
     survey = ops.find_survey_by_share_token(share_token)
     if not survey:
         raise HTTPException(404, "链接无效")
@@ -365,7 +347,19 @@ def api_anonymous_get(share_token: str):
         raise HTTPException(410, "问卷已关闭")
     if props.get("status") != "published":
         raise HTTPException(403, "问卷尚未发布")
+
+    # 同一台设备提交过就不再显示表单：手机扫码场景下防止重复作答。
+    already_submitted = False
+    if device_id and _DEVICE_RE.fullmatch(device_id):
+        from app.services.assessment_service import find_response_by_participant
+
+        existing = find_response_by_participant(survey["_key"], f"anon_{device_id}")
+        already_submitted = bool(
+            existing and existing.get("properties", {}).get("status") == "submitted"
+        )
+
     return {
+        "already_submitted": already_submitted,
         "survey": {
             "title": props.get("title", ""),
             "description": props.get("description", ""),
@@ -382,9 +376,9 @@ def api_anonymous_get(share_token: str):
 @router.post("/assessment/surveys/public/a/{share_token}/submit", summary="匿名问卷提交")
 @limiter.limit("60/minute")
 async def api_anonymous_submit(request: Request, share_token: str, data: dict):
-    import secrets as _secrets
-
-    from app.services.assessment_service import create_or_update_response
+    from app.services.assessment_service import (
+        SUBMIT_LOCK, create_or_update_response, find_response_by_participant,
+    )
 
     survey = ops.find_survey_by_share_token(share_token)
     if not survey:
@@ -417,25 +411,34 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
     answers = grade["answers"]
 
-    # 匿名：participant_key 用随机值，不建 participant 行。
-    # participant_name 只有在问卷声明收集 name 字段时才可能非空，其余情况恒为“匿名”。
-    submission_id = f"anon_{_secrets.token_hex(8)}"
-    response = create_or_update_response(
-        survey_key=survey["_key"],
-        project_id=props.get("project_id", ""),
-        participant_key=submission_id,
-        participant_name=identity.get("name") or "匿名",
-        template="custom",
-        answers=answers,
-        status="submitted",
-        extra_props={
-            "identity": identity,
-            "scoring_result": grade["scoring_result"],
-            "answered_count": grade["answered_count"],
-            "total_count": grade["total_count"],
-            "survey_version": ops.fingerprint(questions),
-        },
-    )
+    # 匿名：participant_key 绑定设备码（同一台手机只能提交一次）。
+    # 设备码由前端生成；缺失时拒绝，避免省略参数绕过「提交后不可再答」。
+    device_id = data.get("device_id")
+    if not (isinstance(device_id, str) and _DEVICE_RE.fullmatch(device_id)):
+        raise HTTPException(400, "缺少设备标识，请刷新页面后重试")
+    submission_id = f"anon_{device_id}"
+
+    with SUBMIT_LOCK:
+        existing = find_response_by_participant(survey["_key"], submission_id)
+        if existing and existing.get("properties", {}).get("status") == "submitted":
+            raise HTTPException(409, "您已完成作答，不能重复提交")
+
+        response = create_or_update_response(
+            survey_key=survey["_key"],
+            project_id=props.get("project_id", ""),
+            participant_key=submission_id,
+            participant_name=identity.get("name") or "匿名",
+            template="custom",
+            answers=answers,
+            status="submitted",
+            extra_props={
+                "identity": identity,
+                "scoring_result": grade["scoring_result"],
+                "answered_count": grade["answered_count"],
+                "total_count": grade["total_count"],
+                "survey_version": ops.fingerprint(questions),
+            },
+        )
     return {"submitted": True, "response_key": response["_key"]}
 
 

@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import QuestionRenderer from './QuestionRenderer';
-import { completion, isAnswered, missingRequired, visibleQuestions } from './conditions';
+import QuestionRenderer, { ChoiceList } from './QuestionRenderer';
+import { isAnswered, isEmpty, visibleQuestions } from './conditions';
 import type {
+  QuestionRow,
   SurveyAnswers,
   SurveyIdentityField,
   SurveyNumbering,
@@ -23,20 +24,30 @@ interface Props {
   initialAnswers?: SurveyAnswers;
   initialIdentity?: Record<string, string>;
   draftKey?: string;
-  /** 匿名共享链接用 sessionStorage：同一台共用设备上，后一个人不会看到前一个人的草稿 */
+  /** 匿名共享链接用 localStorage：同一台手机可断点续答 */
   draftStorage?: 'local' | 'session';
   onSubmit: (answers: SurveyAnswers, identity: Record<string, string>) => Promise<void>;
   onDraft?: (answers: SurveyAnswers) => void;
 }
 
+type Step =
+  | { kind: 'question'; question: SurveyQuestion }
+  | {
+      kind: 'matrixRow';
+      question: SurveyQuestion;
+      row: QuestionRow;
+      rowIndex: number;
+      rowCount: number;
+    };
+
 /**
  * 手机优先的「一屏一题」填写页。
  *
  * 设计约束（来自实际使用者反馈）：
- * 1. 一次只展示一题，题目和全部选项要在同一屏内，不能靠上下滚动才发现选项；
- * 2. 文字要大：题干 18px、选项 16px，点击区域 ≥ 44px；
- * 3. 矩阵题不能左右滚动：列标题改为上方图例，行内只放编号按钮；
- * 4. 题干很多（最多 8 个选项）时自动收紧行高，保证仍然一屏放下。
+ * 1. 一屏只展示一题；矩阵题按行拆开，每行单独一屏，题干每次随行出现；
+ * 2. 答案写全称，不用 1/2/3 之类的编号代替；
+ * 3. 题干 18px、选项 16px、点击区域 ≥ 44px；
+ * 4. 必答题未答、多选题不足 2 项时不能进入下一题。
  */
 export default function SurveyFillForm({
   title, description, deadline, sections, questions, numbering = 'sequential',
@@ -62,6 +73,7 @@ export default function SurveyFillForm({
   const [identity, setIdentity] = useState<Record<string, string>>(initialIdentity || {});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stepError, setStepError] = useState<string | null>(null);
   const [touchedSubmit, setTouchedSubmit] = useState(false);
   const [step, setStep] = useState(0);
   const restoredRef = useRef(false);
@@ -91,31 +103,90 @@ export default function SurveyFillForm({
   }, [answers, identity, draftKey, draftStorage, onDraft]);
 
   const active = useMemo(() => visibleQuestions(questions, sections, answers), [questions, sections, answers]);
-  // 题组抬头不是题目：不进步骤、不占号，只作为下一题的上下文标题。
-  const stepQuestions = useMemo(() => active.filter((q) => !q.is_group_heading), [active]);
 
-  const [answered, total] = completion(questions, sections, answers);
-  const missing = missingRequired(questions, sections, answers);
-  const missingIds = new Set(missing.map((q) => q.id));
-  // 必答的身份字段（部门/岗位等）也是提交门槛：后端 validate_answers 会拒，
-  // 前端不查的话用户填完几十题才在提交时吃一个报错。
+  // 矩阵题按行拆成独立步骤：一屏一行，题干每次出现，选项写全称。
+  const steps = useMemo(() => {
+    const list: Step[] = [];
+    for (const question of active) {
+      if (question.is_group_heading) continue;
+      const rows = question.type === 'matrix' ? (question.rows || []) : [];
+      if (rows.length > 0) {
+        rows.forEach((row, rowIndex) => {
+          list.push({ kind: 'matrixRow', question, row, rowIndex, rowCount: rows.length });
+        });
+      } else {
+        list.push({ kind: 'question', question });
+      }
+    }
+    return list;
+  }, [active]);
+
+  const stepAnswered = (item: Step): boolean => {
+    if (item.kind === 'matrixRow') {
+      const value = answers[item.question.id];
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+      return !isEmpty((value as Record<string, string>)[item.row.value]);
+    }
+    return isAnswered(item.question, answers);
+  };
+
+  const stepIssue = (item: Step): string | null => {
+    const question = item.question;
+    const value = answers[question.id];
+    const multiCount = question.type === 'multi' && Array.isArray(value) ? value.length : 0;
+    // 多选题默认至少 2 项；「最多选 1 项」的题自动放宽，避免无解。
+    const defaultMin = question.max_select !== undefined && question.max_select < 2 ? 1 : 2;
+    const minSelect = question.type === 'multi'
+      ? Number(question.min_select ?? defaultMin)
+      : 0;
+
+    if (question.type === 'multi' && multiCount > 0 && multiCount < minSelect) {
+      return `至少选择 ${minSelect} 项`;
+    }
+    if (question.required && !stepAnswered(item)) {
+      return question.type === 'text' ? '请填写后继续' : '请选择后继续';
+    }
+    return null;
+  };
+
+  const answeredSteps = steps.filter(stepAnswered).length;
+  const progress = steps.length > 0 ? answeredSteps / steps.length : 0;
+  const invalidSteps = steps
+    .map((item, index) => ({ item, index, issue: stepIssue(item) }))
+    .filter((entry) => entry.issue);
+
+  // 必答的身份字段（部门/岗位等）也是提交门槛：后端 validate_answers 会拒。
   const missingIdentity = identityFields.filter(
     (field) => field.required && !(identity[field.id] || '').trim(),
   );
   const missingIdentityIds = new Set(missingIdentity.map((field) => field.id));
-  const progress = total > 0 ? answered / total : 0;
 
-  // 题号在整份问卷里连续：分节各自从 1 开始会出现重复题号，「第 3 题」不再唯一。
-  // 抬头不占号；被条件隐藏的题也不占号，编号随可见题顺延（与进度条同一口径）。
-  const numberById = useMemo(() => {
-    const map = new Map<string, number>();
-    if (showOriginalNumber) return map;
-    let shown = 0;
-    for (const q of active) {
-      if (!q.is_group_heading) map.set(q.id, (shown += 1));
-    }
-    return map;
-  }, [active, showOriginalNumber]);
+  const hasIdentityStep = identityFields.length > 0;
+  const identityStepIndex = steps.length;
+  const stepCount = steps.length + (hasIdentityStep ? 1 : 0);
+  // 渲染先用夹紧后的步骤：条件隐藏题会让步骤数变小，等 effect 再纠正会闪一帧错误页。
+  const safeStep = Math.max(0, Math.min(step, Math.max(stepCount - 1, 0)));
+  const isIdentityStep = hasIdentityStep && safeStep >= identityStepIndex;
+  const currentStep = isIdentityStep ? undefined : steps[safeStep];
+  const currentQuestion = currentStep?.question;
+
+  useEffect(() => {
+    if (stepCount > 0 && step > stepCount - 1) setStep(stepCount - 1);
+  }, [stepCount, step]);
+
+  // 恢复草稿后直接跳到第一道未答的步骤；全部答完则到最后一步（身份信息或提交）。
+  useEffect(() => {
+    if (jumpedRef.current || steps.length === 0) return;
+    jumpedRef.current = true;
+    const firstUnanswered = steps.findIndex((item) => !stepAnswered(item));
+    if (firstUnanswered > 0) setStep(firstUnanswered);
+    else if (firstUnanswered < 0 && hasIdentityStep) setStep(identityStepIndex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [steps, answers, hasIdentityStep, identityStepIndex]);
+
+  useEffect(() => {
+    topRef.current?.scrollIntoView({ block: 'start' });
+  }, [safeStep]);
 
   // 每题所属章节 + 最近的题组抬头，用于在题干上方展示上下文。
   const contextById = useMemo(() => {
@@ -126,7 +197,6 @@ export default function SurveyFillForm({
     for (const q of active) {
       const section = q.section_id ? sectionById.get(q.section_id) : undefined;
       if (!q.section_id) {
-        // 没有 section_id 的题不属于任何章节，不能沿用上一题的章节标题。
         currentSection = undefined;
       } else if (section && section.id !== currentSection?.id) {
         currentSection = section;
@@ -141,47 +211,25 @@ export default function SurveyFillForm({
     return map;
   }, [active, sections]);
 
-  const identityStepIndex = stepQuestions.length;
-  const hasIdentityStep = identityFields.length > 0;
-  const stepCount = stepQuestions.length + (hasIdentityStep ? 1 : 0);
-  // 渲染先用夹紧后的步骤：条件隐藏题会让 stepCount 变小，等 effect 再纠正会闪一帧错误页。
-  const safeStep = Math.max(0, Math.min(step, Math.max(stepCount - 1, 0)));
-  const isIdentityStep = hasIdentityStep && safeStep >= identityStepIndex;
-  const currentQuestion = isIdentityStep ? undefined : stepQuestions[safeStep];
-
-  // 分支变化可能把当前题隐藏掉：把步骤夹回有效范围，避免停在空白页。
-  useEffect(() => {
-    if (stepCount > 0 && step > stepCount - 1) setStep(stepCount - 1);
-  }, [stepCount, step]);
-
-  // 恢复草稿后直接跳到第一道未答题；全部答完则直接到最后一步（身份信息或提交）。
-  useEffect(() => {
-    if (jumpedRef.current || stepQuestions.length === 0) return;
-    jumpedRef.current = true;
-    const firstUnanswered = stepQuestions.findIndex((q) => !isAnswered(q, answers));
-    if (firstUnanswered > 0) setStep(firstUnanswered);
-    else if (firstUnanswered < 0 && hasIdentityStep) setStep(identityStepIndex);
-  }, [stepQuestions, answers, hasIdentityStep, identityStepIndex]);
-
-  useEffect(() => {
-    topRef.current?.scrollIntoView({ block: 'start' });
-  }, [safeStep]);
-
   const setAnswer = (qid: string, value: SurveyAnswers[string]) => {
     setAnswers((prev) => ({ ...prev, [qid]: value }));
+    setStepError(null);
+    setError(null);
   };
 
   const goTo = (next: number) => {
     setError(null);
+    setStepError(null);
     setStep(Math.max(0, Math.min(next, Math.max(stepCount - 1, 0))));
   };
 
   const handleSubmit = async () => {
     setTouchedSubmit(true);
-    if (missing.length > 0) {
-      const index = stepQuestions.findIndex((q) => q.id === missing[0].id);
-      if (index >= 0) setStep(index);
-      setError(`还有 ${missing.length} 题必答未完成`);
+    if (invalidSteps.length > 0) {
+      const first = invalidSteps[0];
+      setStep(first.index);
+      setStepError(first.issue);
+      setError(`还有 ${invalidSteps.length} 项未完成`);
       return;
     }
     if (missingIdentity.length > 0) {
@@ -191,6 +239,7 @@ export default function SurveyFillForm({
     }
     setSubmitting(true);
     setError(null);
+    setStepError(null);
     try {
       await onSubmit(answers, identity);
       if (draftKey) {
@@ -204,13 +253,40 @@ export default function SurveyFillForm({
     }
   };
 
-  const isLastQuestion = !hasIdentityStep && safeStep === stepQuestions.length - 1;
+  const handleNext = () => {
+    if (isIdentityStep) {
+      void handleSubmit();
+      return;
+    }
+    const issue = currentStep ? stepIssue(currentStep) : null;
+    if (issue) {
+      setTouchedSubmit(true);
+      setStepError(issue);
+      return;
+    }
+    if (safeStep >= steps.length - 1) {
+      // 还有身份信息步骤时先进入补充信息，不能直接提交。
+      if (hasIdentityStep) {
+        goTo(identityStepIndex);
+        return;
+      }
+      void handleSubmit();
+      return;
+    }
+    goTo(safeStep + 1);
+  };
+
+  const isLastQuestion = !hasIdentityStep && safeStep === steps.length - 1;
   const footerLabel = isIdentityStep || isLastQuestion
     ? (submitting ? '提交中…' : '提交问卷')
-    : '下一题';
+    : (hasIdentityStep && safeStep === steps.length - 1 ? '下一步' : '下一题');
 
   const meta = currentQuestion ? contextById.get(currentQuestion.id) : undefined;
-  const numberLabel = currentQuestion ? numberById.get(currentQuestion.id) : undefined;
+  const numberLabel = currentStep && !showOriginalNumber ? String(safeStep + 1) : undefined;
+  const matrixValue = currentStep?.kind === 'matrixRow'
+    ? ((answers[currentStep.question.id] || {}) as Record<string, string>)
+    : {};
+  const hasStepError = Boolean(stepError);
 
   return (
     <div className="min-h-[100dvh] bg-gray-50 flex flex-col">
@@ -224,7 +300,7 @@ export default function SurveyFillForm({
             <span className="text-xs text-gray-500 flex-shrink-0">
               {isIdentityStep
                 ? '最后一步'
-                : `${Math.min(safeStep + 1, stepQuestions.length)} / ${stepQuestions.length}`}
+                : `${Math.min(safeStep + 1, steps.length)} / ${steps.length}`}
             </span>
           </div>
           <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden mt-2">
@@ -300,7 +376,7 @@ export default function SurveyFillForm({
               ))}
             </div>
           </div>
-        ) : currentQuestion ? (
+        ) : currentStep ? (
           <div>
             {meta?.section && (
               <div className="mb-1">
@@ -322,15 +398,57 @@ export default function SurveyFillForm({
                 )}
               </div>
             )}
-            <QuestionRenderer
-              question={currentQuestion}
-              // 原题号模式下不编号，题号就是题目自带的 id（由 showIdBadge 渲染）
-              numberLabel={numberLabel === undefined ? undefined : String(numberLabel)}
-              showIdBadge={showOriginalNumber}
-              value={answers[currentQuestion.id]}
-              error={touchedSubmit && missingIds.has(currentQuestion.id)}
-              onChange={(value) => setAnswer(currentQuestion.id, value)}
-            />
+
+            {currentStep.kind === 'matrixRow' ? (
+              <div
+                className={`bg-white rounded-2xl shadow-sm p-3 border-2 transition-colors ${
+                  hasStepError ? 'border-[#B23A2E]' : 'border-transparent'
+                }`}
+              >
+                <p className="text-sm text-gray-500 leading-relaxed mb-2">
+                  {showOriginalNumber && (
+                    <span className="text-xs font-mono text-gray-400 mr-1">{currentStep.question.id}</span>
+                  )}
+                  {numberLabel && <span className="text-gray-400 mr-1">{numberLabel}.</span>}
+                  {currentStep.question.title}
+                  {currentStep.question.required && <span className="text-[#B23A2E] ml-1">*</span>}
+                </p>
+                {currentStep.question.description && (
+                  <p className="text-sm text-gray-500 mb-2 whitespace-pre-line leading-relaxed">
+                    {currentStep.question.description}
+                  </p>
+                )}
+                <div className="flex items-baseline justify-between gap-2 mb-2">
+                  <h3 className="text-base font-semibold text-gray-900 leading-snug">
+                    {currentStep.row.label}
+                  </h3>
+                  <span className="text-xs text-gray-400 flex-shrink-0">
+                    {currentStep.rowIndex + 1}/{currentStep.rowCount}
+                  </span>
+                </div>
+                <ChoiceList
+                  options={currentStep.question.columns || []}
+                  value={matrixValue[currentStep.row.value] || ''}
+                  onSelect={(value) => setAnswer(currentStep.question.id, {
+                    ...matrixValue,
+                    [currentStep.row.value]: value,
+                  })}
+                />
+              </div>
+            ) : (
+              <QuestionRenderer
+                question={currentStep.question}
+                numberLabel={numberLabel}
+                showIdBadge={showOriginalNumber}
+                value={answers[currentStep.question.id]}
+                error={hasStepError}
+                onChange={(value) => setAnswer(currentStep.question.id, value)}
+              />
+            )}
+
+            {stepError && (
+              <p className="text-sm text-[#B23A2E] mt-2 pl-1">{stepError}</p>
+            )}
           </div>
         ) : (
           <div className="bg-white rounded-2xl shadow-sm p-6 text-center text-sm text-gray-500">
@@ -351,15 +469,17 @@ export default function SurveyFillForm({
             上一题
           </button>
           <div className="flex-1 text-center text-xs text-gray-400">
-            {missing.length > 0
-              ? `还有 ${missing.length} 题必答`
-              : missingIdentity.length > 0
-                ? `还需补充 ${missingIdentity.length} 项信息`
-                : '已完成，可以提交'}
+            {stepError
+              ? stepError
+              : invalidSteps.length > 0
+                ? `还有 ${invalidSteps.length} 项未完成`
+                : missingIdentity.length > 0
+                  ? `还需补充 ${missingIdentity.length} 项信息`
+                  : '已完成，可以提交'}
           </div>
           <button
             type="button"
-            onClick={() => (isIdentityStep || isLastQuestion ? handleSubmit() : goTo(safeStep + 1))}
+            onClick={handleNext}
             disabled={submitting || stepCount === 0}
             className="px-5 py-2.5 text-sm font-medium bg-[#1C1C1C] text-white rounded-xl hover:bg-black disabled:opacity-50"
           >

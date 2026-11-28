@@ -72,6 +72,7 @@ export default function QuestionRenderer({
         <MultiChoice
           options={question.options || []}
           maxSelect={question.max_select}
+          minSelect={question.min_select ?? (question.max_select !== undefined && question.max_select < 2 ? 1 : 2)}
           value={Array.isArray(value) ? value : []}
           onChange={(next) => onChange(next)}
         />
@@ -118,7 +119,7 @@ function optionClass(count: number, active: boolean, disabled = false): string {
   return `${base} border-gray-200 text-gray-800 active:border-gray-400`;
 }
 
-function ChoiceList({
+export function ChoiceList({
   options, value, onSelect,
 }: { options: QuestionOption[]; value: string; onSelect: (v: string) => void }) {
   return (
@@ -170,11 +171,12 @@ function ScaleRow({
 }
 
 function MultiChoice({
-  options, value, maxSelect, onChange,
+  options, value, maxSelect, minSelect, onChange,
 }: {
   options: QuestionOption[];
   value: string[];
   maxSelect?: number;
+  minSelect?: number;
   onChange: (next: string[]) => void;
 }) {
   const toggle = (optionValue: string) => {
@@ -186,10 +188,16 @@ function MultiChoice({
     onChange([...value, optionValue]);
   };
 
+  const hints: string[] = [];
+  if (minSelect && minSelect > 1) hints.push(`至少 ${minSelect} 项`);
+  if (maxSelect) hints.push(`最多 ${maxSelect} 项`);
+
   return (
     <div>
-      {maxSelect ? (
-        <p className="text-sm text-gray-400 mb-2">最多选择 {maxSelect} 项（已选 {value.length}）</p>
+      {hints.length > 0 ? (
+        <p className="text-sm text-gray-400 mb-2">
+          {hints.join('，')}（已选 {value.length}）
+        </p>
       ) : null}
       <div className={options.length >= 7 ? 'space-y-1.5' : 'space-y-2.5'}>
         {options.map((option) => {

@@ -37,6 +37,12 @@ export default function PublicSurveyPage() {
         setSurveyTitle(data.survey.title);
         setParticipantName(data.participant.name);
 
+        // 已提交过的个人链接直接显示完成页，不再让同一个人重复作答。
+        if (data.participant.status === 'completed') {
+          setSubmitted(true);
+          return;
+        }
+
         // 通用问卷（导入 DOCX 生成）走同一套填写组件，OPI 保持原来的五选二界面
         if (data.survey.template !== 'opi') {
           setGenericData({

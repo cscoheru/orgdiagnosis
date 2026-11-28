@@ -138,18 +138,30 @@ export async function getSurveyAnalysis(key: string, segmentBy?: string): Promis
 
 // ── 公开作答（匿名共享链接） ──
 
-export async function getAnonymousSurvey(shareToken: string): Promise<GenericPublicSurvey> {
-  return jsonFetch<GenericPublicSurvey>(`/api/v1/assessment/surveys/public/a/${shareToken}`);
+export interface AnonymousSurveyData extends GenericPublicSurvey {
+  /** 同一设备已提交过：前端直接显示完成页，不再给表单 */
+  already_submitted?: boolean;
+}
+
+export async function getAnonymousSurvey(
+  shareToken: string,
+  deviceId?: string,
+): Promise<AnonymousSurveyData> {
+  const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : '';
+  return jsonFetch<AnonymousSurveyData>(
+    `/api/v1/assessment/surveys/public/a/${shareToken}${query}`,
+  );
 }
 
 export async function submitAnonymousSurvey(
   shareToken: string,
   answers: SurveyAnswers,
   identity: Record<string, string> = {},
+  deviceId?: string,
 ): Promise<{ submitted: boolean; response_key: string }> {
   return jsonFetch(`/api/v1/assessment/surveys/public/a/${shareToken}/submit`, {
     method: 'POST',
-    body: JSON.stringify({ answers, identity }),
+    body: JSON.stringify({ answers, identity, ...(deviceId ? { device_id: deviceId } : {}) }),
   });
 }
 

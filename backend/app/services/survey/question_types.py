@@ -237,6 +237,12 @@ def _validate_one(q: dict, value: Any) -> str | None:
         max_select = q.get("max_select")
         if max_select and len(value) > int(max_select):
             return f"[{qid}] 最多选 {max_select} 项，实际 {len(value)} 项"
+        # 多选题默认至少选 2 项；「最多选 1 项」的题放宽为 1，避免无解。
+        raw_min = q.get("min_select")
+        default_min = 1 if (max_select is not None and int(max_select) < 2) else 2
+        min_select = int(raw_min) if raw_min is not None else default_min
+        if min_select > 1 and len(set(map(str, value))) < min_select:
+            return f"[{qid}] 至少选择 {min_select} 项，实际 {len(set(map(str, value)))} 项"
         return None
 
     if qtype == RANK:

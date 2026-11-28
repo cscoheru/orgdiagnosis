@@ -14,20 +14,43 @@ export default function AnonymousSurveyPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+
+  // 终端唯一识别码：浏览器生成的随机 ID，用于断点续答与「同一手机只提交一次」。
+  // 不使用硬件指纹，避免采集可识别信息；清除浏览器数据后会视为新设备。
+  useEffect(() => {
+    try {
+      const key = 'survey_device_id';
+      let id = localStorage.getItem(key);
+      if (!id) {
+        const raw = typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        id = raw.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+        localStorage.setItem(key, id);
+      }
+      setDeviceId(id);
+    } catch {
+      setDeviceId(`fallback${Date.now()}`);
+    }
+  }, []);
 
   useEffect(() => {
+    if (!deviceId) return;
     (async () => {
       try {
-        setData(await getAnonymousSurvey(shareToken));
+        const payload = await getAnonymousSurvey(shareToken, deviceId);
+        setData(payload);
+        if (payload.already_submitted) setSubmitted(true);
       } catch (e) {
         setError(e instanceof Error ? e.message : '加载失败');
       } finally {
         setLoading(false);
       }
     })();
-  }, [shareToken]);
+  }, [shareToken, deviceId]);
 
-  if (loading) {
+  if (loading || !deviceId) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="w-6 h-6 border-2 border-gray-800 border-t-transparent rounded-full animate-spin" />
@@ -67,12 +90,11 @@ export default function AnonymousSurveyPage() {
       sections={data.sections}
       questions={data.questions}
       identityFields={data.collect_identity}
-      draftKey={`survey_draft_anon_${shareToken}`}
-      // 匿名链接常被转发到共用设备：用 sessionStorage，换人/换标签页即失效，
-      // 避免后一个填答人看到前一个人的答案与身份。
-      draftStorage="session"
+      // 草稿按「问卷 + 设备码」隔离：同一台手机可断点续答，换设备不会串。
+      draftKey={`survey_draft_anon_${shareToken}_${deviceId}`}
+      draftStorage="local"
       onSubmit={async (answers: SurveyAnswers, identity) => {
-        await submitAnonymousSurvey(shareToken, answers, identity);
+        await submitAnonymousSurvey(shareToken, answers, identity, deviceId);
         setSubmitted(true);
       }}
     />

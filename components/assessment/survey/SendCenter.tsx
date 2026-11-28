@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import { updateSurvey } from '@/lib/api/assessment-api';
 import {
   downloadTracking,
@@ -40,10 +41,17 @@ export default function SendCenter({
   const [deadlineDraft, setDeadlineDraft] = useState(deadline || '');
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // 二维码编码的是对外链接；二维码本身不过期，问卷关闭/截止后链接失效。
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
-  const qrQuery = baseUrl.trim() ? `?base_url=${encodeURIComponent(baseUrl.trim())}` : '';
-  const qrUrl = `${apiBase}/api/v1/assessment/surveys/${surveyKey}/qrcode${qrQuery}`;
+  // 二维码在前端生成，编码的是对外链接；二维码本身不过期，问卷关闭/截止后链接失效。
+  const qrBoxRef = useRef<HTMLDivElement>(null);
+  const publicLink = share?.link || links?.link || '';
+  const downloadQr = () => {
+    const canvas = qrBoxRef.current?.querySelector('canvas');
+    if (!canvas) return;
+    const link = document.createElement('a');
+    link.href = canvas.toDataURL('image/png');
+    link.download = 'survey-qrcode.png';
+    link.click();
+  };
 
   const loadLinks = useCallback(async (override?: string) => {
     try {
@@ -241,33 +249,22 @@ export default function SendCenter({
                 {copied === 'share' ? '已复制' : '复制'}
               </button>
             </div>
-            <div className="mt-4 pt-4 border-t border-gray-100 flex items-center gap-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={qrUrl}
-                alt="问卷二维码"
-                className="w-32 h-32 border border-gray-100 rounded-lg bg-white"
-              />
-              <div className="text-xs text-gray-500 leading-relaxed">
-                扫码即可作答。二维码与问卷有效期一致：问卷关闭或截止后链接失效。
-                <a href={qrUrl} download className="block mt-1 text-blue-600 underline">
-                  下载二维码 PNG
-                </a>
+            {publicLink && (
+              <div className="mt-4 pt-4 border-t border-gray-100 flex items-center gap-4">
+                <div ref={qrBoxRef} className="p-2 border border-gray-100 rounded-lg bg-white">
+                  <QRCodeCanvas value={publicLink} size={128} includeMargin />
+                </div>
+                <div className="text-xs text-gray-500 leading-relaxed">
+                  扫码即可作答。二维码与问卷有效期一致：问卷关闭或截止后链接失效。
+                  <button onClick={downloadQr} className="block mt-1 text-blue-600 underline">
+                    下载二维码 PNG
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </>
         ) : (
-          <div>
-            <div className="flex justify-end mb-2">
-              <a
-                href={qrUrl}
-                download
-                className="text-xs px-3 py-1.5 border border-gray-200 rounded-lg hover:border-gray-400"
-              >
-                下载二维码包（ZIP，每人一张）
-              </a>
-            </div>
-            <div className="max-h-72 overflow-y-auto border border-gray-100 rounded-lg">
+          <div className="max-h-72 overflow-y-auto border border-gray-100 rounded-lg">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 sticky top-0">
                 <tr>
@@ -322,7 +319,6 @@ export default function SendCenter({
                 )}
               </tbody>
             </table>
-            </div>
           </div>
         )}
       </div>

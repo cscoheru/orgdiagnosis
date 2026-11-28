@@ -666,3 +666,26 @@ def test_stats_group_by_zone(install):
     assert stats["by_zone"]["泸州片区"] == {"submitted": 1, "total": 2, "completed": 1}
     assert stats["by_zone"]["成都片区"] == {"submitted": 0, "total": 1, "completed": 1}
     assert stats["by_zone"]["重庆片区"] == {"submitted": 1, "total": 0, "completed": 0}
+
+
+def test_multi_requires_at_least_two():
+    """多选题默认至少 2 项；显式 min_select=1 可放宽。"""
+    q = {"id": "M1", "type": "multi", "title": "多选", "required": True,
+         "options": [{"value": "1", "label": "A"}, {"value": "2", "label": "B"},
+                     {"value": "3", "label": "C"}]}
+    assert validate_answers([q], [], {"M1": ["1"]})
+    assert validate_answers([q], [], {"M1": ["1", "2"]}) == []
+    relaxed = {**q, "min_select": 1}
+    assert validate_answers([relaxed], [], {"M1": ["1"]}) == []
+
+
+def test_find_response_by_participant(install):
+    install(FakeSvc([
+        _obj("r1", "Assessment_Response", survey_id="s1",
+             participant_key="anon_dev1", status="submitted"),
+    ]))
+    from app.services.assessment_service import find_response_by_participant
+
+    found = find_response_by_participant("s1", "anon_dev1")
+    assert found and found["properties"]["status"] == "submitted"
+    assert find_response_by_participant("s1", "anon_other") is None

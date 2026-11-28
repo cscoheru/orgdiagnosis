@@ -709,15 +709,22 @@ def api_public_save(invite_token: str, data: dict):
     template = survey["properties"]["template"]
     answers = data.get("answers", {})
 
-    response = create_or_update_response(
-        survey_key=survey_key,
-        project_id=project_id,
-        participant_key=p_key,
-        participant_name=p_name,
-        template=template,
-        answers=answers,
-        status="in_progress",
-    )
+    from app.services.assessment_service import SUBMIT_LOCK, find_response_by_participant
+
+    with SUBMIT_LOCK:
+        existing = find_response_by_participant(survey_key, p_key)
+        if existing and existing.get("properties", {}).get("status") == "submitted":
+            raise HTTPException(409, "您已完成作答，不能继续修改")
+
+        response = create_or_update_response(
+            survey_key=survey_key,
+            project_id=project_id,
+            participant_key=p_key,
+            participant_name=p_name,
+            template=template,
+            answers=answers,
+            status="in_progress",
+        )
 
     # Update participant to in_progress
     from app.services.assessment_service import _get_svc
@@ -742,6 +749,12 @@ def api_public_submit(invite_token: str, data: dict):
     answers = data.get("answers", {})
     if not isinstance(answers, dict):
         raise HTTPException(422, "answers 必须是对象")
+
+    from app.services.assessment_service import SUBMIT_LOCK, find_response_by_participant
+
+    existing = find_response_by_participant(survey_key, p_key)
+    if existing and existing.get("properties", {}).get("status") == "submitted":
+        raise HTTPException(409, "您已完成作答，不能重复提交")
 
     if template == "opi":
         try:
@@ -771,21 +784,27 @@ def api_public_submit(invite_token: str, data: dict):
     # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
     answers = grade["answers"]
 
-    response = create_or_update_response(
-        survey_key=survey_key,
-        project_id=project_id,
-        participant_key=p_key,
-        participant_name=p_name,
-        template=template,
-        answers=answers,
-        status="submitted",
-        extra_props={
-            "scoring_result": grade["scoring_result"],
-            "answered_count": grade["answered_count"],
-            "total_count": grade["total_count"],
-            "survey_version": fingerprint(questions),
-        },
-    )
+    # 锁内二次检查：并发提交时只允许一个请求落库。
+    with SUBMIT_LOCK:
+        existing = find_response_by_participant(survey_key, p_key)
+        if existing and existing.get("properties", {}).get("status") == "submitted":
+            raise HTTPException(409, "您已完成作答，不能重复提交")
+
+        response = create_or_update_response(
+            survey_key=survey_key,
+            project_id=project_id,
+            participant_key=p_key,
+            participant_name=p_name,
+            template=template,
+            answers=answers,
+            status="submitted",
+            extra_props={
+                "scoring_result": grade["scoring_result"],
+                "answered_count": grade["answered_count"],
+                "total_count": grade["total_count"],
+                "survey_version": fingerprint(questions),
+            },
+        )
 
     from app.services.assessment_service import _get_svc, _update_participant_status
     _update_participant_status(_get_svc(), p_key, response["_key"])

@@ -50,6 +50,8 @@ export interface SurveyQuestion {
   rows?: QuestionRow[];
   columns?: QuestionOption[];
   max_select?: number;
+  /** 多选题最少选几项（默认 2；显式 1 可放宽） */
+  min_select?: number;
   max_chars?: number;
   condition?: QuestionCondition | null;
   audience?: string;

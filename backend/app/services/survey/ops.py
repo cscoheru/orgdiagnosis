@@ -340,47 +340,6 @@ def build_links(survey_key: str, base_url: str, anonymous: bool | None = None) -
             "wechat_text": wechat_text(props, items)}
 
 
-def qr_png(data: str) -> bytes:
-    """把链接编码成 PNG 二维码。"""
-    import io
-
-    import qrcode
-
-    image = qrcode.make(data)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def build_qr_bundle(survey_key: str, base_url: str) -> tuple[bytes, str, str]:
-    """返回 (内容, 文件名, 媒体类型)。
-
-    匿名问卷：单个共享链接二维码 PNG。
-    署名问卷：所有人的二维码 ZIP，文件名 `{部门}-{姓名}.png`。
-    二维码只是把链接编码，有效期由问卷状态/截止日期决定，不额外设过期。
-    """
-    import io
-    import re
-    import zipfile
-
-    links = build_links(survey_key, base_url)
-    if links["anonymous"]:
-        return qr_png(links["link"]), "survey-qrcode.png", "image/png"
-
-    def safe(text: str) -> str:
-        cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", text or "").strip(" ._")
-        return cleaned[:40] or "未命名"
-
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in links["items"]:
-            if not item.get("link"):
-                continue
-            name = f"{safe(item.get('department')) or '未分组'}-{safe(item.get('name'))}.png"
-            archive.writestr(name, qr_png(item["link"]))
-    return buffer.getvalue(), "survey-qrcodes.zip", "application/zip"
-
-
 def wechat_text(survey_title: str | dict, items: list[dict]) -> str:
     """微信只能半自动发：给一段可粘贴的文案 + 每人一条链接。"""
     title = survey_title.get("title", "") if isinstance(survey_title, dict) else str(survey_title)

@@ -9,12 +9,17 @@ import json
 import math
 import os
 import secrets
+import threading
 from pathlib import Path
 from typing import Any
 from datetime import datetime
 from loguru import logger
 
 DATA_DIR = Path(__file__).parent.parent.parent / "data" / "assessment"
+
+# 提交去重的进程内互斥：避免两个并发请求同时通过 check-then-create。
+# 单进程部署下足够；多 worker 仍需要数据库唯一索引兜底。
+SUBMIT_LOCK = threading.Lock()
 
 
 # ──────────────────────────────────────────────
@@ -745,6 +750,11 @@ def get_participant_by_token(invite_token: str) -> dict | None:
         if p.get("properties", {}).get("invite_token") == invite_token:
             return p
     return None
+
+
+def find_response_by_participant(survey_key: str, participant_key: str) -> dict | None:
+    """按 (问卷, 参与者/设备) 查已有作答，用于“提交后不可再答”的判断。"""
+    return _find_response(_get_svc(), survey_key, participant_key)
 
 
 def delete_participant(participant_key: str) -> bool:
