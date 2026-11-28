@@ -2,9 +2,9 @@
 
 设计约束
 --------
-1. **只有一套语义**：前端 `lib/survey/conditions.ts` 是本模块的镜像实现，
-   用于实时显隐（避免每答一题就往返一次服务端）。服务端在提交时用本模块
-   重新求值，作为唯一可信来源 —— 前端绕过不影响数据正确性。
+1. **只有一套语义**：前端 `components/assessment/survey/conditions.ts` 是本模块
+   的镜像实现，用于实时显隐（避免每答一题就往返一次服务端）。服务端在提交时
+   用本模块重新求值，作为唯一可信来源 —— 前端绕过不影响数据正确性。
 2. **题目 id 稳定，展示序号连续**：DOCX 用 S1/A1/F9a 这类业务题号做 id，
    条件跳转只引用 id；`seq` 只是渲染序号，发布时可以整体重排。
 3. **不认识的条件一律视为"显示"**：宁可多显示一题让人工发现，也不要因为
@@ -285,10 +285,27 @@ def validate_answers(
     return errors
 
 
+def is_answered(q: dict, value: Any) -> bool:
+    """这一题算不算“已答”。
+
+    矩阵题必须**每一行**都选过才计入，与填写页 conditions.ts 的 isAnswered
+    口径一致：只选一行就提交时，完成度不该显示 100%，validity 也不该放行。
+    """
+    if _is_empty(value):
+        return False
+    if q.get("type") == MATRIX and isinstance(value, dict):
+        rows = [str(r.get("value")) for r in (q.get("rows") or [])]
+        if rows:
+            return all(not _is_empty(value.get(r)) for r in rows)
+    return True
+
+
 def completion(questions: list[dict], sections: list[dict] | None, answers: dict) -> tuple[int, int]:
     """返回 (已答题数, 应答题数)，用于有效性与完成度。"""
     active = visible_questions(questions, sections, answers)
-    answered = sum(1 for q in active if not _is_empty(get_answer(answers, q.get("id"))))
+    answered = sum(
+        1 for q in active if is_answered(q, get_answer(answers, q.get("id")))
+    )
     return answered, len(active)
 
 

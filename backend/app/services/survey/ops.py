@@ -115,10 +115,10 @@ def ensure_share_token(survey_key: str, base_url: str) -> dict:
 
 
 def find_survey_by_share_token(share_token: str) -> dict | None:
-    from app.services.assessment_service import _get_svc
+    from app.services.assessment_service import _get_svc, _iter_objects
 
     svc = _get_svc()
-    for item in svc.list_objects("Assessment_Survey", limit=500):
+    for item in _iter_objects(svc, "Assessment_Survey"):
         props = item.get("properties", {})
         if props.get("share_token") and props.get("share_token") == share_token:
             return item
@@ -366,10 +366,16 @@ def send_survey_emails(survey_key: str, base_url: str, participant_keys: list[st
             continue
 
         sent += 1
-        log = list(p.get("send_log") or [])
-        log.append({"channel": "email", "to": email, "at": _now_iso(), "by": "system"})
-        p["send_log"] = log[-20:]
-        p["last_sent_at"] = _now_iso()
-        svc._object_repo.update(pkey, {"properties": p})
+        sent_at = _now_iso()
+        # Re-read before writing. This loop runs one SMTP call per recipient, so
+        # the snapshot taken at the top can be minutes old by now: writing the
+        # stale props dict back would revert concurrent status/completion updates.
+        fresh = svc.get_object(pkey) or participant
+        fresh_props = dict(fresh.get("properties", {}))
+        log = list(fresh_props.get("send_log") or [])
+        log.append({"channel": "email", "to": email, "at": sent_at, "by": "system"})
+        fresh_props["send_log"] = log[-20:]
+        fresh_props["last_sent_at"] = sent_at
+        svc._object_repo.update(pkey, {"properties": fresh_props})
 
     return {"sent": sent, "skipped": skipped, "failed": failed}

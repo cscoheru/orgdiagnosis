@@ -719,6 +719,13 @@ META_MODELS = [
             {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["in_progress", "completed"], "default_value": "in_progress", "description": "测评状态"},
             {"field_name": "responses", "field_type": "object", "is_required": False, "description": "原始作答 {q_index: {most: item_idx, least: item_idx}}"},
             {"field_name": "dimension_scores", "field_type": "object", "is_required": False, "description": "维度原始得分 {dim_code: score}"},
+            # 下面四个字段必须与 Assessment_Response 保持一致：/opi/analyze 与
+            # /opi/report 读写的就是它们。漏声明时 _validate_properties_against_meta
+            # 按白名单丢弃，报告会拿到空 converted_scores 而 400。
+            {"field_name": "positive_scores", "field_type": "object", "is_required": False, "description": "正分 {dim_code: count}"},
+            {"field_name": "negative_scores", "field_type": "object", "is_required": False, "description": "负分 {dim_code: count}"},
+            {"field_name": "consistency", "field_type": "object", "is_required": False, "description": "一致性分析结果"},
+            {"field_name": "converted_scores", "field_type": "object", "is_required": False, "description": "TANH转化分 {dim_code: 1-10}"},
             {"field_name": "normalized_scores", "field_type": "object", "is_required": False, "description": "标准化得分 {dim_code: 0-10}"},
             {"field_name": "ts_category_score", "field_type": "float", "is_required": False, "description": "思维策略类总分(0-10)"},
             {"field_name": "fe_category_score", "field_type": "float", "is_required": False, "description": "情感能量类总分(0-10)"},

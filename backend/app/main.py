@@ -41,21 +41,18 @@ async def lifespan(app: FastAPI):
     logger.info(f"Kernel: mode={kernel_settings.KERNEL_MODE}, database={kernel_settings.ARANGO_DATABASE}")
     init_kernel_db()
 
-    # Demo 模式下自动 seed meta-models（内存数据库每次启动为空）
-    if kernel_settings.is_demo_mode:
+    # 元模型：先 seed 再 upgrade，demo 与 production 都跑。
+    # upgrade_meta_models 只做字段/枚举合并，遇到**不存在**的模型会直接 skip，
+    # 所以单靠 upgrade 在全新库（或新增模型的版本）里永远建不出模型。
+    # seed_all_meta_models 对每个模型独立 try/except、已存在即跳过，可重复执行。
+    try:
         from scripts.seed_meta_models import seed_all_meta_models, upgrade_meta_models
         seed_all_meta_models()
         upgrade_meta_models()
-        logger.info("Kernel: meta-models seeded + upgraded (demo mode)")
-
-    # Production 模式下升级 meta-models（添加新字段，不覆盖已有数据）
-    if not kernel_settings.is_demo_mode:
-        try:
-            from scripts.seed_meta_models import upgrade_meta_models
-            upgrade_meta_models()
-            logger.info("Kernel: meta-models upgraded (production mode)")
-        except Exception as e:
-            logger.warning(f"Kernel: failed to upgrade meta-models: {e}")
+        mode = "demo" if kernel_settings.is_demo_mode else "production"
+        logger.info(f"Kernel: meta-models seeded + upgraded ({mode} mode)")
+    except Exception as e:
+        logger.warning(f"Kernel: failed to seed/upgrade meta-models: {e}")
 
     # Seed metric library (both demo and production, dedup logic prevents duplicates)
     if kernel_settings.is_demo_mode:

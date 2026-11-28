@@ -75,8 +75,18 @@ def score_response(
                 per_question[qid] = round(sum(row_scores) / len(row_scores), 3) if row_scores else None
                 cells.extend(row_scores)
             else:
-                values = _values_of(raw)
-                nums = [n for n in (_numeric(v) for v in values if v not in unknown) if n is not None]
+                nums = []
+                for value in _values_of(raw):
+                    if value in unknown:
+                        continue
+                    num = _numeric(value)
+                    if num is None:
+                        continue
+                    # 反向计分按题目 id 命中，对任何数值型作答都生效，不只矩阵：
+                    # 单选/量表题标了反向却不翻转，整份维度分会静默反向。
+                    if qid in reverse and dim.get("scale_max"):
+                        num = dim["scale_max"] + 1 - num
+                    nums.append(num)
                 per_question[qid] = round(sum(nums) / len(nums), 3) if nums else None
                 cells.extend(nums)
 

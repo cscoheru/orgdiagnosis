@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   getSurveyDetail, listParticipants, listSurveyResponses,
   publishSurvey, closeSurvey,
@@ -33,10 +33,11 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
   const [editorSection, setEditorSection] = useState<'questions' | 'scale'>('questions');
   const [statusBusy, setStatusBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const initialisedRef = useRef(false);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     try {
       const [detail, pRes, rRes] = await Promise.all([
         getSurveyDetail(surveyId),
@@ -47,10 +48,18 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
       setStats(detail.stats);
       setParticipants(pRes.items || []);
       setResponses(rRes.items || []);
-    } catch { /* ignore */ }
-  };
+      setLoadError(null);
+    } catch (e) {
+      // 不吞错误：静默 catch 会让 !survey 永远成立，页面卡死在 loading 动画上
+      setLoadError(e instanceof Error ? e.message : '加载问卷失败');
+    }
+  }, [surveyId]);
 
-  useEffect(() => { setLoading(true); refresh().finally(() => setLoading(false)); }, [surveyId]);
+  useEffect(() => {
+    setLoading(true);
+    setLoadError(null);
+    refresh().finally(() => setLoading(false));
+  }, [refresh]);
 
   // 第一次加载时决定默认停在哪个页签：通用问卷刚创建还没题目，直接进导入向导
   useEffect(() => {
@@ -63,6 +72,24 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
   }, [survey]);
 
   if (loading || !survey) {
+    if (!loading && loadError) {
+      return (
+        <div className="bg-white border border-gray-200 rounded-xl p-8 text-center space-y-3">
+          <p className="text-sm text-[#B23A2E]">{loadError}</p>
+          <div className="flex justify-center gap-2">
+            <button
+              onClick={() => { setLoading(true); refresh().finally(() => setLoading(false)); }}
+              className="px-3 py-1.5 text-xs border border-gray-200 rounded-lg hover:border-gray-400"
+            >
+              重试
+            </button>
+            <button onClick={onBack} className="px-3 py-1.5 text-xs text-gray-500 hover:text-gray-800">
+              返回列表
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="flex items-center justify-center h-32">
         <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
@@ -197,7 +224,7 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
             <ImportWizard
               projectId={projectId || p.project_id}
               mode={hasQuestions ? 'reimport' : 'create'}
-              surveyKey={hasQuestions ? surveyId : undefined}
+              surveyKey={surveyId}
               onDone={async () => { setReimporting(false); await refresh(); }}
               onCancel={hasQuestions ? () => setReimporting(false) : undefined}
             />

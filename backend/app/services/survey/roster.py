@@ -12,6 +12,8 @@ import io
 import re
 from typing import Any
 
+from app.services.survey.uploads import ensure_archive_within_limit
+
 HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "name": ("姓名", "员工姓名", "名字", "人员姓名", "name", "employee name"),
     "department": ("部门", "所属部门", "所属机构", "机构", "组织", "department", "dept"),
@@ -21,6 +23,19 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 MAX_ROSTER_ROWS = 2000
+# Raw-row ceiling including blank and decorative rows. Streaming with a cap
+# instead of materialising the sheet: a 100k-row xlsx would otherwise be built
+# into a list of lists before the row limit was ever checked.
+MAX_RAW_ROWS = 10_000
+
+
+def _bounded_rows(iterator, limit: int = MAX_RAW_ROWS) -> list[list[Any]]:
+    rows: list[list[Any]] = []
+    for row in iterator:
+        if len(rows) >= limit:
+            raise ValueError(f"名单超过 {limit} 行，请分批导入")
+        rows.append(list(row))
+    return rows
 
 
 def _norm(text: Any) -> str:
@@ -41,14 +56,19 @@ def _match_header(cell: Any) -> str | None:
 
 def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
     lower = (filename or "").lower()
+    if lower.endswith(".xls"):
+        # openpyxl 读不了 BIFF 老格式；不提前挡住的话会掉进 CSV 分支报编码错误
+        raise ValueError("旧版 .xls 暂不支持，请在 Excel 中另存为 .xlsx 后重试")
     if lower.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
 
+        ensure_archive_within_limit(data)
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        ws = wb.active
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
-        wb.close()
-        return rows
+        try:
+            ws = wb.active
+            return _bounded_rows(ws.iter_rows(values_only=True))
+        finally:
+            wb.close()
 
     for encoding in ("utf-8-sig", "gb18030", "utf-8"):
         try:
@@ -59,7 +79,7 @@ def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
     else:
         raise ValueError("无法识别文件编码，请另存为 UTF-8 或 xlsx 后重试")
 
-    return [row for row in csv.reader(io.StringIO(text))]
+    return _bounded_rows(csv.reader(io.StringIO(text)))
 
 
 def parse_roster(data: bytes, filename: str = "") -> dict:
@@ -132,9 +152,8 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
 
         parsed.append(record)
         seen.setdefault((name, record["department"]), []).append(row_no)
-
-    if len(parsed) > MAX_ROSTER_ROWS:
-        raise ValueError(f"名单超过 {MAX_ROSTER_ROWS} 人，请分批导入")
+        if len(parsed) > MAX_ROSTER_ROWS:
+            raise ValueError(f"名单超过 {MAX_ROSTER_ROWS} 人，请分批导入")
 
     duplicates = [
         {"name": name, "department": dept, "rows": rows}

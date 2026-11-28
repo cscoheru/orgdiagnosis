@@ -111,7 +111,7 @@ def to_xlsx(rows: list[dict], columns: list[tuple[str, str, int]] | None = None,
     for row_idx, row in enumerate(rows, start=2):
         for col_idx, (key, _, _) in enumerate(columns, start=1):
             cell = ws.cell(row=row_idx, column=col_idx, value=_cell(row.get(key, "")))
-            if key == "link" and cell.value:
+            if key == "link" and str(cell.value).startswith(("http://", "https://")):
                 cell.hyperlink = cell.value
                 cell.font = Font(color="0563C1", underline="single")
 
@@ -121,9 +121,27 @@ def to_xlsx(rows: list[dict], columns: list[tuple[str, str, int]] | None = None,
     return buf.getvalue()
 
 
+# Characters Excel and LibreOffice treat as the start of a formula. Tab and CR
+# are included because a quoted CSV field can smuggle a new row.
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def neutralize_formula(text: str) -> str:
+    """Force a cell to be read as text rather than a formula.
+
+    Roster columns (name, department, email, wechat) are typed by whoever fills
+    the roster in, so a value like ``=HYPERLINK("http://evil", "点我")`` would
+    execute when the consultant opens the export. A leading apostrophe is the
+    standard escape: it displays as the original text in both CSV and XLSX.
+    """
+    if text.startswith(FORMULA_PREFIXES):
+        return "'" + text
+    return text
+
+
 def _cell(value: Any) -> Any:
     if value is None:
         return ""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value
-    return str(value)
+    return neutralize_formula(str(value))

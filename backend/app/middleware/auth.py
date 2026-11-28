@@ -23,6 +23,18 @@ PUBLIC_PATHS = {
     "/redoc",
 }
 
+# 受访者填写页的前缀。受访者不是系统用户，没有 Supabase 账号；他们的凭据就是
+# URL 里的 invite_token / share_token，由各路由自己校验（404 无效、403 未发布、
+# 410 已关闭）。AUTH_ENABLED=true 时必须放行，否则一发出去就是全员 401。
+# 注意：只放行 /public/ 子树，后台的名单、发送、导出路由仍在鉴权范围内。
+PUBLIC_PREFIXES = (
+    "/api/v1/assessment/surveys/public/",
+)
+
+
+def is_public_path(path: str) -> bool:
+    return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
+
 
 def get_current_user_id(request: Request) -> str | None:
     """
@@ -83,7 +95,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         # 公开端点放行
-        if path in PUBLIC_PATHS:
+        if is_public_path(path):
             return await call_next(request)
 
         # CORS 预检放行

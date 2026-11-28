@@ -8,9 +8,9 @@ from fastapi import APIRouter, Query, HTTPException
 from typing import Optional
 
 from app.kernel.database import get_db
+from app.models.kernel.meta_model import ObjectUpdate
 from app.services.assessment_service import (
     load_opi_questions,
-    score_opi,
     analyze_opi,
     extract_star,
     extract_star_for_case,
@@ -22,6 +22,7 @@ from app.services.assessment_service import (
     create_survey, get_survey, list_surveys, update_survey,
     publish_survey, close_survey, delete_survey,
     add_participants, list_participants, get_participant_by_token,
+    get_participant,
     delete_participant,
     create_or_update_response, submit_response_opi,
     get_response, list_responses,
@@ -43,61 +44,39 @@ def get_opi_questions():
 
 @router.post("/assessment/opi/submit", summary="提交OPI作答并评分")
 def submit_opi(data: dict):
+    """Legacy entry point kept for the old client; delegates to the same
+    scoring + persistence path as /opi/analyze so both store identical props."""
     project_id = data.get("project_id")
     employee_name = data.get("employee_name")
     responses = data.get("responses", {})
 
     if not project_id or not employee_name:
         raise HTTPException(400, "project_id and employee_name required")
+    if not isinstance(responses, dict):
+        raise HTTPException(422, "responses 必须是 {题号: {most, least}} 结构")
+
+    obj, result = _persist_opi_profile(project_id, employee_name, responses)
+    return {"profile": obj, "scores": result}
+
+
+def _persist_opi_profile(project_id: str, employee_name: str, responses: dict):
+    """Score an OPI submission and store it as an OPI_Profile object.
+
+    Single source of truth for the OPI props shape: /opi/submit used to build a
+    narrower dict than /opi/analyze and read a key score_opi() never returns.
+    """
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
 
     questions_data = load_opi_questions()
     questions = questions_data["questions"]
 
-    scores = score_opi(responses, questions)
+    try:
+        result = analyze_opi(responses, questions)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, f"作答数据无法解析：{exc}") from exc
 
-    from app.services.kernel.object_service import ObjectService
-    from app.models.kernel.meta_model import ObjectCreate
-
-    db = get_db()
-    svc = ObjectService(db)
-
-    props = {
-        "project_id": project_id,
-        "employee_name": employee_name,
-        "status": "completed",
-        "responses": responses,
-        "dimension_scores": scores["dimension_scores"],
-        "normalized_scores": scores["normalized_scores"],
-        "ts_category_score": scores["ts_category_score"],
-        "fe_category_score": scores["fe_category_score"],
-        "rp_category_score": scores["rp_category_score"],
-        "completed_at": __import__("datetime").datetime.utcnow().isoformat(),
-    }
-
-    obj = svc.create_object(ObjectCreate(model_key="OPI_Profile", properties=props))
-    return {"profile": obj, "scores": scores}
-
-
-@router.post("/assessment/opi/analyze", summary="提交OPI作答：评分+一致性统计+TANH转化")
-def analyze_opi_endpoint(data: dict):
-    project_id = data.get("project_id")
-    employee_name = data.get("employee_name")
-    responses = data.get("responses", {})
-
-    if not project_id or not employee_name:
-        raise HTTPException(400, "project_id and employee_name required")
-
-    questions_data = load_opi_questions()
-    questions = questions_data["questions"]
-
-    result = analyze_opi(responses, questions)
-
-    from app.services.kernel.object_service import ObjectService
-    from app.models.kernel.meta_model import ObjectCreate
-
-    db = get_db()
-    svc = ObjectService(db)
-
+    svc = ObjectService(get_db())
     props = {
         "project_id": project_id,
         "employee_name": employee_name,
@@ -116,16 +95,33 @@ def analyze_opi_endpoint(data: dict):
     }
 
     obj = svc.create_object(ObjectCreate(model_key="OPI_Profile", properties=props))
+    return obj, result
+
+
+@router.post("/assessment/opi/analyze", summary="提交OPI作答：评分+一致性统计+TANH转化")
+def analyze_opi_endpoint(data: dict):
+    project_id = data.get("project_id")
+    employee_name = data.get("employee_name")
+    responses = data.get("responses", {})
+
+    if not project_id or not employee_name:
+        raise HTTPException(400, "project_id and employee_name required")
+    if not isinstance(responses, dict):
+        raise HTTPException(422, "responses 必须是 {题号: {most, least}} 结构")
+
+    obj, result = _persist_opi_profile(project_id, employee_name, responses)
     return {"profile": obj, "analysis": result}
 
 
 @router.get("/assessment/opi/profiles", summary="列出OPI档案")
 def list_opi_profiles(project_id: str = Query(...)):
     from app.services.kernel.object_service import ObjectService
-    db = get_db()
-    svc = ObjectService(db)
-    profiles = svc.list_objects("OPI_Profile", limit=100)
-    filtered = [p for p in profiles if p.get("properties", {}).get("project_id") == project_id]
+    from app.services.assessment_service import _iter_objects
+    svc = ObjectService(get_db())
+    filtered = [
+        p for p in _iter_objects(svc, "OPI_Profile")
+        if p.get("properties", {}).get("project_id") == project_id
+    ]
     return {"items": filtered, "total": len(filtered)}
 
 
@@ -324,7 +320,7 @@ def star_review(key: str, data: dict):
     props = existing.get("properties", {})
     props["star_elements"] = data.get("star_elements", props.get("star_elements", {}))
 
-    updated = svc.update_object(key, {"properties": props})
+    updated = svc.update_object(key, ObjectUpdate(properties=props))
     return {"assessment": updated}
 
 
@@ -361,17 +357,19 @@ async def star_score(key: str):
         "scored_at": __import__("datetime").datetime.utcnow().isoformat(),
     })
 
-    updated = svc.update_object(key, {"properties": props})
+    updated = svc.update_object(key, ObjectUpdate(properties=props))
     return {"assessment": updated, "scoring": scoring}
 
 
 @router.get("/assessment/star/assessments", summary="列出STAR评估")
 def list_star_assessments(project_id: str = Query(...)):
     from app.services.kernel.object_service import ObjectService
-    db = get_db()
-    svc = ObjectService(db)
-    items = svc.list_objects("STAR_Assessment", limit=100)
-    filtered = [a for a in items if a.get("properties", {}).get("project_id") == project_id]
+    from app.services.assessment_service import _iter_objects
+    svc = ObjectService(get_db())
+    filtered = [
+        a for a in _iter_objects(svc, "STAR_Assessment")
+        if a.get("properties", {}).get("project_id") == project_id
+    ]
     return {"items": filtered, "total": len(filtered)}
 
 
@@ -386,9 +384,14 @@ def create_session(data: dict):
     db = get_db()
     svc = ObjectService(db)
 
+    project_id = data.get("project_id")
+    session_name = data.get("session_name")
+    if not project_id or not session_name:
+        raise HTTPException(400, "project_id and session_name required")
+
     props = {
-        "project_id": data["project_id"],
-        "session_name": data["session_name"],
+        "project_id": project_id,
+        "session_name": session_name,
         "status": "active",
         "opi_count": 0,
         "star_count": 0,
@@ -559,7 +562,8 @@ def api_publish_survey(key: str):
         obj = publish_survey(key)
         return {"survey": obj}
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        code = 404 if "not found" in str(e) else 409
+        raise HTTPException(code, str(e)) from e
 
 
 @router.post("/assessment/surveys/{key}/close", summary="关闭问卷")
@@ -568,7 +572,8 @@ def api_close_survey(key: str):
         obj = close_survey(key)
         return {"survey": obj}
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        code = 404 if "not found" in str(e) else 409
+        raise HTTPException(code, str(e)) from e
 
 
 # ──────────────────────────────────────────────
@@ -599,8 +604,12 @@ def api_list_participants(key: str):
 
 @router.delete("/assessment/surveys/{key}/participants/{pkey}", summary="删除参与者")
 def api_delete_participant(key: str, pkey: str):
-    ok = delete_participant(pkey)
-    if not ok:
+    participant = get_participant(pkey)
+    # Bind the participant to the survey in the path so a key from one survey
+    # cannot be deleted through another survey's URL.
+    if not participant or participant.get("properties", {}).get("survey_id") != key:
+        raise HTTPException(404, "Participant not found")
+    if not delete_participant(pkey):
         raise HTTPException(404, "Participant not found")
     return {"deleted": True}
 
@@ -609,20 +618,32 @@ def api_delete_participant(key: str, pkey: str):
 # 公开作答 Public Response
 # ──────────────────────────────────────────────
 
-@router.get("/assessment/surveys/public/{invite_token}", summary="公开获取问卷")
-def api_public_get_survey(invite_token: str):
+def _load_public_survey(invite_token: str) -> tuple[dict, dict]:
+    """Resolve an invite token to (participant, survey) and enforce the
+    published/closed lifecycle. Draft surveys are not answerable: they are
+    still being edited and may have no questions at all."""
     participant = get_participant_by_token(invite_token)
     if not participant:
         raise HTTPException(404, "Invalid invite link")
 
-    survey_key = participant["properties"]["survey_id"]
-    survey = get_survey(survey_key)
+    survey = get_survey(participant["properties"]["survey_id"])
     if not survey:
         raise HTTPException(404, "Survey not found")
 
-    survey_props = survey["properties"]
-    if survey_props["status"] == "closed":
+    status = survey["properties"].get("status")
+    if status == "closed":
         raise HTTPException(410, "Survey is closed")
+    if status != "published":
+        raise HTTPException(403, "Survey is not published yet")
+    return participant, survey
+
+
+@router.get("/assessment/surveys/public/{invite_token}", summary="公开获取问卷")
+def api_public_get_survey(invite_token: str):
+    participant, survey = _load_public_survey(invite_token)
+
+    survey_key = participant["properties"]["survey_id"]
+    survey_props = survey["properties"]
 
     # Load questions based on template
     questions = []
@@ -664,15 +685,9 @@ def api_public_get_survey(invite_token: str):
 
 @router.post("/assessment/surveys/public/{invite_token}/save", summary="保存作答进度")
 def api_public_save(invite_token: str, data: dict):
-    participant = get_participant_by_token(invite_token)
-    if not participant:
-        raise HTTPException(404, "Invalid invite link")
+    participant, survey = _load_public_survey(invite_token)
 
     survey_key = participant["properties"]["survey_id"]
-    survey = get_survey(survey_key)
-    if not survey or survey["properties"]["status"] == "closed":
-        raise HTTPException(410, "Survey not available")
-
     p_key = participant["_key"]
     p_name = participant["properties"]["name"]
     project_id = survey["properties"]["project_id"]
@@ -702,29 +717,28 @@ def api_public_save(invite_token: str, data: dict):
 
 @router.post("/assessment/surveys/public/{invite_token}/submit", summary="提交作答")
 def api_public_submit(invite_token: str, data: dict):
-    participant = get_participant_by_token(invite_token)
-    if not participant:
-        raise HTTPException(404, "Invalid invite link")
+    participant, survey = _load_public_survey(invite_token)
 
     survey_key = participant["properties"]["survey_id"]
-    survey = get_survey(survey_key)
-    if not survey or survey["properties"]["status"] == "closed":
-        raise HTTPException(410, "Survey not available")
-
     p_key = participant["_key"]
     p_name = participant["properties"]["name"]
     project_id = survey["properties"]["project_id"]
     template = survey["properties"]["template"]
     answers = data.get("answers", {})
+    if not isinstance(answers, dict):
+        raise HTTPException(422, "answers 必须是对象")
 
     if template == "opi":
-        result = submit_response_opi(
-            survey_key=survey_key,
-            project_id=project_id,
-            participant_key=p_key,
-            participant_name=p_name,
-            answers=answers,
-        )
+        try:
+            result = submit_response_opi(
+                survey_key=survey_key,
+                project_id=project_id,
+                participant_key=p_key,
+                participant_name=p_name,
+                answers=answers,
+            )
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(422, f"作答数据无法解析：{exc}") from exc
         return {"submitted": True, "response": result["response"], "analysis": result["analysis"]}
 
     from app.services.survey import ops
@@ -781,6 +795,8 @@ def api_list_responses(key: str):
 @router.get("/assessment/surveys/{key}/responses/{rkey}", summary="单份作答详情")
 def api_get_response(key: str, rkey: str):
     obj = get_response(rkey)
-    if not obj:
+    # The response key alone must not be enough: without this check any survey
+    # key could be paired with any response key and read across surveys.
+    if not obj or obj.get("properties", {}).get("survey_id") != key:
         raise HTTPException(404, "Response not found")
     return {"response": obj}

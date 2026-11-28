@@ -70,6 +70,12 @@ export default function SurveyFillForm({
   const [answered, total] = completion(questions, sections, answers);
   const missing = missingRequired(questions, sections, answers);
   const missingIds = new Set(missing.map((q) => q.id));
+  // 必答的身份字段（部门/岗位等）也是提交门槛：后端 validate_answers 会拒，
+  // 前端不查的话用户填完几十题才在提交时吃一个报错。
+  const missingIdentity = identityFields.filter(
+    (field) => field.required && !(identity[field.id] || '').trim(),
+  );
+  const missingIdentityIds = new Set(missingIdentity.map((field) => field.id));
   const progress = total > 0 ? answered / total : 0;
   const blocks = groupBySection(active, sections);
 
@@ -83,6 +89,13 @@ export default function SurveyFillForm({
       const first = missing[0];
       document.getElementById(`q-${first.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setError(`还有 ${missing.length} 题必答未完成`);
+      return;
+    }
+    if (missingIdentity.length > 0) {
+      document
+        .getElementById(`identity-${missingIdentity[0].id}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setError(`请补充：${missingIdentity.map((field) => field.label).join('、')}`);
       return;
     }
     setSubmitting(true);
@@ -151,7 +164,13 @@ export default function SurveyFillForm({
               仅用于分组统计，不会与您的具体回答对应呈现。
             </p>
             {identityFields.map((field) => (
-              <label key={field.id} className="block">
+              <label
+                key={field.id}
+                id={`identity-${field.id}`}
+                className={`block rounded-lg px-2 py-1 -mx-2 ${
+                  touchedSubmit && missingIdentityIds.has(field.id) ? 'bg-red-50 ring-1 ring-red-200' : ''
+                }`}
+              >
                 <span className="text-xs text-gray-600">
                   {field.label}
                   {field.required && <span className="text-[#B23A2E] ml-0.5">*</span>}
@@ -181,7 +200,11 @@ export default function SurveyFillForm({
 
         <div className="flex items-center justify-between pb-8">
           <span className="text-xs text-gray-400">
-            {missing.length > 0 ? `还有 ${missing.length} 题必答` : '已完成，可以提交'}
+            {missing.length > 0
+              ? `还有 ${missing.length} 题必答`
+              : missingIdentity.length > 0
+                ? `还需补充 ${missingIdentity.length} 项信息`
+                : '已完成，可以提交'}
           </span>
           <button
             onClick={handleSubmit}

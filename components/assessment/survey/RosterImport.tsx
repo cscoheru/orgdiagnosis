@@ -51,7 +51,7 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
         <div>
           <h4 className="text-sm font-semibold text-gray-900">批量导入名单</h4>
           <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-            支持 .xlsx / .csv，首行为表头。<span className="text-gray-700">姓名</span>必填，部门、邮箱、微信、工号可选；
+            支持 .xlsx / .csv（旧版 .xls 请先另存为 .xlsx），首行为表头。<span className="text-gray-700">姓名</span>必填，部门、邮箱、微信、工号可选；
             表头可写「员工姓名」「所属部门」「邮箱地址」等常见叫法，系统会自动识别。
           </p>
         </div>
@@ -64,7 +64,7 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
         <input
           ref={fileRef}
           type="file"
-          accept=".xlsx,.xls,.csv"
+          accept=".xlsx,.csv"
           className="hidden"
           onChange={(e) => handleFile(e.target.files?.[0])}
         />

@@ -16,13 +16,11 @@ export default function ScaleEditor({ surveyKey, questions, scoringModel, onSave
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  // 反向计分按选项值勾选，先把每题的可选值摊平成 题号 → [{value,label}]
-  const optionMap = useMemo(() => {
-    const map = new Map<string, Array<{ value: string; label: string }>>();
-    for (const q of questions) {
-      const values = [...(q.options || []), ...(q.columns || [])];
-      if (values.length > 0) map.set(q.id, values);
-    }
+  // 反向计分按**题目 id**勾选（后端 scoring.py 的 reverse 存的就是题目 id）。
+  // 早期版本按选项值勾选，两题共用一个选项值 "1" 时会互相污染，且后端永远匹配不上。
+  const questionById = useMemo(() => {
+    const map = new Map<string, SurveyQuestion>();
+    for (const q of questions) map.set(q.id, q);
     return map;
   }, [questions]);
 
@@ -33,14 +31,14 @@ export default function ScaleEditor({ surveyKey, questions, scoringModel, onSave
     }));
   };
 
-  const toggleReverse = (index: number, value: string) => {
+  const toggleReverse = (index: number, questionId: string) => {
     setModel((prev) => ({
       ...prev,
       dimensions: prev.dimensions.map((d, i) => {
         if (i !== index) return d;
         const current = new Set(d.reverse || []);
-        if (current.has(value)) current.delete(value);
-        else current.add(value);
+        if (current.has(questionId)) current.delete(questionId);
+        else current.add(questionId);
         return { ...d, reverse: Array.from(current) };
       }),
     }));
@@ -152,36 +150,43 @@ export default function ScaleEditor({ surveyKey, questions, scoringModel, onSave
 
             {dim.method === 'mean' && (
               <div>
-                <p className="text-xs text-gray-400 mb-1">反向计分（选中表示该选项按 满分+1−原值 折算）</p>
+                <p className="text-xs text-gray-400 mb-1">
+                  反向计分（按整题勾选：该题所有数值按 满分+1−原值 折算）
+                </p>
                 <div className="flex flex-wrap gap-2">
-                  {dim.questions.flatMap((qid) =>
-                    (optionMap.get(qid) || []).map((option) => {
-                      const checked = (dim.reverse || []).includes(option.value);
-                      return (
-                        <label
-                          key={`${qid}-${option.value}`}
-                          className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded border cursor-pointer ${
-                            checked
-                              ? 'border-[#1C1C1C] bg-gray-50 text-gray-800'
-                              : 'border-gray-200 text-gray-500'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleReverse(index, option.value)}
-                            className="accent-[#1C1C1C]"
-                          />
-                          <span className="font-mono text-gray-300">{qid}</span>
-                          {option.label}
-                        </label>
-                      );
-                    }),
-                  )}
-                  {dim.questions.every((qid) => !optionMap.get(qid)?.length) && (
-                    <span className="text-xs text-gray-400">该维度题目没有可勾选的选项（矩阵维度请人工确认口径）</span>
+                  {dim.questions.map((qid) => {
+                    const checked = (dim.reverse || []).includes(qid);
+                    const question = questionById.get(qid);
+                    return (
+                      <label
+                        key={qid}
+                        title={question?.title}
+                        className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded border cursor-pointer ${
+                          checked
+                            ? 'border-[#1C1C1C] bg-gray-50 text-gray-800'
+                            : 'border-gray-200 text-gray-500'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleReverse(index, qid)}
+                          className="accent-[#1C1C1C]"
+                        />
+                        <span className="font-mono text-gray-400">{qid}</span>
+                        <span className="max-w-[240px] truncate">{question?.title || ''}</span>
+                      </label>
+                    );
+                  })}
+                  {dim.questions.length === 0 && (
+                    <span className="text-xs text-gray-400">该维度还没有题目</span>
                   )}
                 </div>
+                {!dim.scale_max && (dim.reverse || []).length > 0 && (
+                  <p className="text-[11px] text-[#B23A2E] mt-1">
+                    已勾选反向计分但未填写满分，折算公式 满分+1−原值 无法计算，请先补满分。
+                  </p>
+                )}
               </div>
             )}
           </div>

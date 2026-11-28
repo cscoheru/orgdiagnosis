@@ -23,6 +23,14 @@ DATA_DIR = Path(__file__).parent.parent.parent / "data" / "assessment"
 
 def load_opi_questions() -> dict:
     path = DATA_DIR / "opi_questions.json"
+    if not path.exists():
+        # The fixture ships with the repo but lives under a data dir that is
+        # gitignored in some deployments. Fail with an actionable message
+        # instead of a bare FileNotFoundError.
+        raise RuntimeError(
+            f"OPI 题库缺失：{path}。请从仓库 data/assessment/ 复制 opi_questions.json "
+            f"与 opi_report_mappings.json 到该目录。"
+        )
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
@@ -529,6 +537,27 @@ def _gen_token() -> str:
     return secrets.token_urlsafe(16)
 
 
+# list_objects() takes a limit but defaults low; every survey/participant/response
+# query used to pass a fixed limit and silently truncate. Page through the whole
+# collection instead. The cap is a runaway guard, not an expected ceiling.
+_OBJECTS_PAGE_SIZE = 500
+_OBJECTS_MAX = 100_000
+
+
+def _iter_objects(svc, model_key: str, capacity: int = _OBJECTS_MAX):
+    """Yield every object of a model key, page by page."""
+    offset = 0
+    while offset < capacity:
+        page = svc.list_objects(model_key, limit=_OBJECTS_PAGE_SIZE, offset=offset)
+        if not page:
+            return
+        for item in page:
+            yield item
+        if len(page) < _OBJECTS_PAGE_SIZE:
+            return
+        offset += len(page)
+
+
 # --- Survey CRUD ---
 
 def create_survey(project_id: str, title: str, template: str,
@@ -556,8 +585,10 @@ def get_survey(key: str) -> dict | None:
 
 def list_surveys(project_id: str) -> list[dict]:
     svc = _get_svc()
-    items = svc.list_objects("Assessment_Survey", limit=200)
-    return [s for s in items if s.get("properties", {}).get("project_id") == project_id]
+    return [
+        s for s in _iter_objects(svc, "Assessment_Survey")
+        if s.get("properties", {}).get("project_id") == project_id
+    ]
 
 
 # 可经 PATCH 修改的问卷字段。问卷内容（题目/章节/量表）也走这里。
@@ -589,6 +620,12 @@ def publish_survey(key: str) -> dict:
     if not existing:
         raise ValueError(f"Survey {key} not found")
     props = existing.get("properties", {})
+    if props.get("status") == "closed":
+        raise ValueError("问卷已关闭，不能重新发布；如需继续收集请新建问卷")
+    if props.get("status") == "published":
+        return existing
+    if props.get("template") == "custom" and not props.get("questions"):
+        raise ValueError("通用问卷还没有题目，先导入或编辑题目后再发布")
     props["status"] = "published"
     props["published_at"] = _now_iso()
     svc._object_repo.update(key, {"properties": props})
@@ -601,7 +638,12 @@ def close_survey(key: str) -> dict:
     if not existing:
         raise ValueError(f"Survey {key} not found")
     props = existing.get("properties", {})
+    if props.get("status") == "closed":
+        return existing
+    if props.get("status") != "published":
+        raise ValueError("只有已发布的问卷才能关闭")
     props["status"] = "closed"
+    props["closed_at"] = _now_iso()
     svc._object_repo.update(key, {"properties": props})
     return svc.get_object(key)
 
@@ -656,14 +698,15 @@ def add_participants(survey_key: str, project_id: str, names: list[str],
 
 def list_participants(survey_key: str) -> list[dict]:
     svc = _get_svc()
-    items = svc.list_objects("Assessment_Participant", limit=500)
-    return [p for p in items if p.get("properties", {}).get("survey_id") == survey_key]
+    return [
+        p for p in _iter_objects(svc, "Assessment_Participant")
+        if p.get("properties", {}).get("survey_id") == survey_key
+    ]
 
 
 def get_participant_by_token(invite_token: str) -> dict | None:
     svc = _get_svc()
-    items = svc.list_objects("Assessment_Participant", limit=500)
-    for p in items:
+    for p in _iter_objects(svc, "Assessment_Participant"):
         if p.get("properties", {}).get("invite_token") == invite_token:
             return p
     return None
@@ -676,6 +719,10 @@ def delete_participant(participant_key: str) -> bool:
         return False
     svc.delete_object(participant_key)
     return True
+
+
+def get_participant(participant_key: str) -> dict | None:
+    return _get_svc().get_object(participant_key)
 
 
 # --- Response CRUD ---
@@ -695,6 +742,13 @@ def create_or_update_response(survey_key: str, project_id: str,
     if existing_response:
         key = existing_response["_key"]
         props = existing_response.get("properties", {})
+
+        # A submitted response is final. A later autosave must not push it back
+        # to in_progress (it would drop out of stats and the results table) nor
+        # overwrite the answers that were already graded.
+        if props.get("status") == "submitted" and status != "submitted":
+            return existing_response
+
         props["answers"] = answers
         props["status"] = status
         if status == "submitted":
@@ -774,8 +828,10 @@ def get_response(response_key: str) -> dict | None:
 
 def list_responses(survey_key: str) -> list[dict]:
     svc = _get_svc()
-    items = svc.list_objects("Assessment_Response", limit=500)
-    return [r for r in items if r.get("properties", {}).get("survey_id") == survey_key]
+    return [
+        r for r in _iter_objects(svc, "Assessment_Response")
+        if r.get("properties", {}).get("survey_id") == survey_key
+    ]
 
 
 # --- Stats ---
@@ -810,8 +866,7 @@ def compute_survey_stats(survey_key: str) -> dict:
 # --- Internal helpers ---
 
 def _find_response(svc, survey_key: str, participant_key: str) -> dict | None:
-    items = svc.list_objects("Assessment_Response", limit=500)
-    for r in items:
+    for r in _iter_objects(svc, "Assessment_Response"):
         props = r.get("properties", {})
         if props.get("survey_id") == survey_key and props.get("participant_key") == participant_key:
             return r

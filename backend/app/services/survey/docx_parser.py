@@ -273,6 +273,10 @@ class DocxQuestionnaireParser:
     def parse_bytes(self, content: bytes) -> ParseResult:
         from docx import Document
 
+        from app.services.survey.uploads import ensure_archive_within_limit
+
+        # Reject decompression bombs before python-docx expands the package.
+        ensure_archive_within_limit(content)
         document = Document(io.BytesIO(content))
         return self.parse_document(document)
 

@@ -295,10 +295,40 @@ fetch PublicSurveyData
 7. **OPI 统计面板未重构**：`OPIStatsTab` / `TeamAnalysis` / `OPIReportViewer` 保持原样，通用问卷以并列面板形式加在同一 tab 下，避免影响存量 OPI 报告。
 8. **`/autoplan` 未按要求先跑**：gstack 解析到的 git 根是家目录而非本仓库，计划直接写入本文件；已向用户披露。
 
+### /review 加固（第二轮，2026-11-28）
+
+8 个 specialist + Red Team 共提出 63 项发现（15 critical / 48 informational），按 Fix-First 修复：
+
+**正确性**
+- `_iter_objects()` 统一分页：原 `list_participants / list_responses / get_participant_by_token / _find_response / list_surveys / find_survey_by_share_token / list_opi_profiles / list_star_assessments` 都用固定 `limit=200/500`，第 501 人的邀请链接直接 404、统计漏算、重复建作答。
+- `create_or_update_response()` 增加 submitted 终态保护：晚到的 autosave 不再把已提交作答降级为 in_progress 并清空已评分答案。
+- `submit_opi` 读取不存在的 `normalized_scores` 导致 KeyError 500 → 与 `/opi/analyze` 共用 `_persist_opi_profile()`。
+- STAR `star_review / star_score` 给 `update_object` 传 dict（应为 `ObjectUpdate`）→ AttributeError 500。
+- 生产启动只跑 `upgrade_meta_models()`，模型不存在时全部跳过 → demo/production 都先 `seed_all_meta_models()` 再 upgrade。
+- `OPI_Profile` 元模型补 `positive_scores / negative_scores / consistency / converted_scores`：未声明字段被白名单静默丢弃，导致 `/opi/report` 缺 converted_scores、团队统计为空。
+- 反向计分只按矩阵分支生效且键是选项值 → 前后端统一改为**题目 id**，非矩阵题同样执行 `scale_max + 1 - value`。
+- 矩阵题完成度：后端 `completion()` 与前端 `isAnswered` 统一为「所有行都有值」。
+- 公共填写草稿问卷可作答 → named public get/save/submit 统一走 `_load_public_survey()` 状态守卫（closed → 410，非 published → 403）。
+- `ImportWizard` 空 custom 问卷已有 key 时不再重复建第二份问卷。
+- OPI 填写页完成数按 most/least 都选齐计算，未完成时给出提示而非静默 return。
+- `SurveyDetailPage` 加载失败显示错误 + 重试，不再永久 spinner。
+- `send_survey_emails()` 每封发送后重读 participant 再追加 `send_log`，不再用循环开头的旧 props 快照整字典回写覆盖并发更新。
+
+**安全**
+- `AUTH_ENABLED=true` 时受访者被 401 → 新增精确前缀白名单 `/api/v1/assessment/surveys/public/`，后台名单/发送/导出仍在鉴权内。
+- CSV/XLSX 公式注入：`= + - @ TAB CR` 开头的字符串统一加 `'` 中和；XLSX 链接列只认 http(s)。
+- DOCX/XLSX 是 ZIP，压缩体积限制挡不住解压炸弹 → 新增 `survey/uploads.py`，解析前按 central directory 检查解压体积（64MB）与条目数（5000）。
+- 名单读取改为流式 + 原始行数上限 10000，不再先把整个 sheet 物化；`.xls` 明确拒绝并提示另存为 xlsx。
+- 邮件头注入：`to_addr / subject / sender_name` 去除 CR/LF。
+- 匿名提交只保留问卷在 `collect_identity` 中声明的身份字段。
+- `api_get_response` / `api_delete_participant` 校验路径 survey key 与对象的 `survey_id` 一致，堵住跨问卷读取/删除。
+
 ### 验证口径
 
-- 后端：`backend/tests/test_survey_scoring.py` + `test_survey_questions.py` + `test_survey_roster_export.py` + `test_survey_docx_parser.py` 共 **52 passed**（0.42s）。
+- 后端：5 个测试文件共 **80 passed**（0.69s）——原 52 + 新增 `test_survey_hardening.py` 28 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单）。全部 DB-free，用 FakeSvc 替身。
 - 真实客户 DOCX：解析出 41 题 / 8 节 / 置信度 1.0 / 2 处人工确认项。
-- 前端类型：`npx tsc --noEmit` 对应用代码**零报错**；仅剩 `tests/unit/performance/*`、`SmartNode.test.tsx`、`tree-helpers.test.ts` 的历史报错（本次未触碰）。
-- 前端 lint：对新增/修改的问卷文件跑 `npx eslint`，`no-explicit-any` 与 `set-state-in-effect` **零新增**；剩余报错全部落在既有 `OPIQuestionnaire / OPIReportViewer / OPIStatsTab / STARCaseManager / STARScoreCard / TeamAnalysis / ThreeFAssessment` 与 `lib/api/assessment-api.ts`（历史 `any`），本次未改。
-- 未做：未跑 E2E（本地未起后端+ArangoDB）；文档里「可用 V3.3 跑通全流程」仍以真实环境手测为准。
+- 前端类型：`npx tsc --noEmit` 共 14 条报错，**全部落在 `tests/unit/` 历史测试文件**（本次未改动，`git diff -- tests/unit` 为空）；问卷/测评相关源码 **0 报错**。
+- 前端 lint：对本轮 6 个改动文件跑 `npx eslint`，**0 error / 0 warning**（`refresh` 包 `useCallback([surveyId])` 修掉 exhaustive-deps）。
+- 未做：**未跑 E2E**（本地未起后端+ArangoDB）；「可用 V3.3 跑通全流程」仍以真实环境手测为准。
+- 遗留风险：`AUTH_ENABLED` 默认 false，后台 API 无项目级 ownership 校验；`_base_url()` 可能退回 `request.base_url`，部署须设 `FRONTEND_URL`；`backend/data/assessment/opi_questions.json` 与 `opi_report_mappings.json` 被 gitignore 未入库，缺失时代码会抛带部署指引的 RuntimeError，**部署必须单独 ship 这两个文件**；分页是正确性修复不是性能重构（过滤仍在 Python 侧）；response 查找/创建无数据库唯一约束，极端并发下仍可能重复。
+

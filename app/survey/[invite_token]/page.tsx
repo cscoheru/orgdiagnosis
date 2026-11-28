@@ -102,7 +102,15 @@ export default function PublicSurveyPage() {
   }, [inviteToken, responses]);
 
   const totalGroups = questions.length;
-  const answeredCount = Object.keys(responses).length;
+  // 「答过」≠「答完」：只选“最像我”就会写进 responses，按 key 计数会把半答的题
+  // 也算进去，提交按钮提前点亮、进度虚高。以 most/least 都已选为准。
+  const incompleteIndices = questions
+    .filter(q => {
+      const r = responses[q.index];
+      return !r || r.most === -1 || r.least === -1;
+    })
+    .map(q => q.index);
+  const answeredCount = totalGroups - incompleteIndices.length;
   const progress = totalGroups > 0 ? answeredCount / totalGroups : 0;
 
   const handleSelect = (qIndex: number, type: 'most' | 'least', itemIndex: number) => {
@@ -144,7 +152,10 @@ export default function PublicSurveyPage() {
   };
 
   const handleSubmit = async () => {
-    if (answeredCount < totalGroups) return;
+    if (incompleteIndices.length > 0) {
+      setUnansweredWarning(incompleteIndices);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {

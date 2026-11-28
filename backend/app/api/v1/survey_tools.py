@@ -20,6 +20,20 @@ router = APIRouter(tags=["问卷工具"])
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 
+async def _read_upload(file: UploadFile) -> bytes:
+    """读上传内容，最多读 MAX_UPLOAD_BYTES+1 字节就停。
+
+    不能先 await file.read() 再比长度：那样内存里已经装了整份文件，
+    大小限制形同虚设。读到上限+1 字节即可判定超限。
+    """
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not data:
+        raise HTTPException(400, "文件为空")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "文件超过 15MB")
+    return data
+
+
 def _base_url(request: Request, override: str | None = None) -> str:
     """对外链接的根地址。优先用显式参数，其次 FRONTEND_URL，最后退回请求来源。"""
     if override:
@@ -40,11 +54,7 @@ def _content_disposition(filename: str) -> str:
 
 @router.post("/assessment/surveys/import/preview", summary="解析问卷 DOCX（预览，不落库）")
 async def api_import_preview(file: UploadFile = File(...)):
-    data = await file.read()
-    if not data:
-        raise HTTPException(400, "文件为空")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "文件超过 15MB")
+    data = await _read_upload(file)
     if not (file.filename or "").lower().endswith(".docx"):
         raise HTTPException(400, "只支持 .docx（旧版 .doc 请先另存为 .docx）")
 
@@ -121,11 +131,7 @@ async def api_import_roster(key: str, file: UploadFile = File(...)):
     survey = get_survey(key)
     if not survey:
         raise HTTPException(404, "问卷不存在")
-    data = await file.read()
-    if not data:
-        raise HTTPException(400, "文件为空")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "文件超过 15MB")
+    data = await _read_upload(file)
 
     project_id = survey.get("properties", {}).get("project_id", "")
     try:
@@ -243,23 +249,38 @@ async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     if not survey:
         raise HTTPException(404, "链接无效")
     props = survey.get("properties", {})
+    if props.get("status") == "closed":
+        # 与 GET 引导页一致：关闭是 410，未发布是 403
+        raise HTTPException(410, "问卷已关闭")
     if props.get("status") != "published":
         raise HTTPException(403, "问卷不可作答")
 
     answers = data.get("answers") or {}
-    identity = data.get("identity") or {}
     questions = props.get("questions") or []
+    collect_identity = props.get("collect_identity") or []
+    # 只保留问卷**声明要收集**的身份字段。原样落库会把访客塞进来的任意键
+    # （手机号、openid…）一起存下，与匿名问卷"不存可识别信息"的承诺冲突。
+    raw_identity = data.get("identity") or {}
+    declared = {
+        str(spec.get("id") or spec.get("field"))
+        for spec in collect_identity if isinstance(spec, dict)
+    } - {"None"}
+    identity = {
+        k: v for k, v in raw_identity.items()
+        if k in declared and v not in (None, "", [], {})
+    }
     if not questions:
         raise HTTPException(400, "问卷没有题目")
 
     grade = ops.grade_submission(
         questions, props.get("sections"), props.get("scoring_model"),
-        answers, identity=identity, collect_identity=props.get("collect_identity"),
+        answers, identity=identity, collect_identity=collect_identity,
     )
     if grade["errors"]:
         raise HTTPException(422, "；".join(grade["errors"][:10]))
 
-    # 匿名：participant_key 用随机值，不建 participant 行，也不存任何可识别信息
+    # 匿名：participant_key 用随机值，不建 participant 行。
+    # participant_name 只有在问卷声明收集 name 字段时才可能非空，其余情况恒为“匿名”。
     submission_id = f"anon_{_secrets.token_hex(8)}"
     response = create_or_update_response(
         survey_key=survey["_key"],

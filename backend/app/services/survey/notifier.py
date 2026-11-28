@@ -58,12 +58,25 @@ def render(template: str, context: dict) -> str:
     return text
 
 
+def _one_line(value: str) -> str:
+    """Header 注入护栏：主题与发件人显示名来自问卷 send_config，收件人来自
+    名单导入，都是可被编辑的文本。混入 CR/LF 就能追加 Bcc 之类的额外头，
+    所以进 Header 之前先压成一行。"""
+    return str(value or "").replace("\r", " ").replace("\n", " ").strip()
+
+
 def send_email(to_addr: str, subject: str, body: str,
                sender_name: str = "") -> None:
     """单封发送。失败抛异常，由调用方按人记录。"""
     cfg = smtp_config()
     if not cfg["host"]:
         raise RuntimeError("未配置 SMTP_HOST，无法发送邮件")
+
+    to_addr = _one_line(to_addr)
+    subject = _one_line(subject)
+    sender_name = _one_line(sender_name)
+    if not to_addr:
+        raise ValueError("收件人为空")
 
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = Header(subject, "utf-8")

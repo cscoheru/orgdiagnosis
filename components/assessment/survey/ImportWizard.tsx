@@ -63,7 +63,9 @@ export default function ImportWizard({ projectId, mode = 'create', surveyKey, on
       const payload = { ...preview, title: title.trim() };
       let key = surveyKey || '';
 
-      if (mode === 'create' || !key) {
+      // 只在真的没有问卷 key 时才新建。空问卷（还没导入题目）也有 key，
+      // 按 mode 判断会在「题目与量表」页签里反复新建问卷，用户永远走不出向导。
+      if (!key) {
         const created = await createSurvey(projectId, title.trim(), 'custom', {
           description: preview.intro.join('\n'),
           anonymous,
