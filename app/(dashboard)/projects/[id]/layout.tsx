@@ -3,7 +3,6 @@
 import { ReactNode, useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
-import ProjectLifecycleSidebar from '@/components/project/ProjectLifecycleSidebar';
 import AgentPanel from '@/components/agent/AgentPanel';
 import { ProjectWorkflowProvider, useProjectWorkflow, getCombinedWorkflowData } from '@/components/project/ProjectWorkflowContext';
 import { Sparkles } from 'lucide-react';
@@ -74,9 +73,6 @@ function ProjectLayoutInner({ children }: { children: ReactNode }) {
   // Determine current lifecycle stage from pathname
   const currentStage = ['proposal', 'diagnosis', 'delivery', 'report']
     .find(s => pathname.endsWith(`/${s}`)) || '';
-
-  // 协作工具页面不显示工作流侧边栏
-  const isCollabTool = ['cowork', 'competency', 'strategy', 'performance'].some(s => pathname.endsWith(`/${s}`));
 
   // Fetch project info
   useEffect(() => {
@@ -158,15 +154,10 @@ function ProjectLayoutInner({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      {/* Layout: conditional sidebar for workflows, full-width for collaboration tools */}
-      <div className={`flex gap-0 border border-gray-200 rounded-xl bg-white overflow-hidden ${isCollabTool ? '' : ''}`} style={{ height: 'calc(100vh - 14rem)' }}>
-        {/* 1. Lifecycle sidebar — only for workflow/report pages */}
-        {!isCollabTool && (
-          <ProjectLifecycleSidebar className="border-r border-gray-200" />
-        )}
-
-        {/* 2. Main content */}
-        <div className="flex-1 min-w-0 overflow-auto">
+      {/* Layout: full-width content, no middle sidebar */}
+      <div className="border border-gray-200 rounded-xl bg-white overflow-hidden" style={{ height: 'calc(100vh - 14rem)' }}>
+        {/* Main content */}
+        <div className="h-full overflow-auto">
           <div className="p-6">
             {children}
           </div>

@@ -1,0 +1,829 @@
+"""
+人才测评服务
+
+OPI职业个性测评评分 + 一致性统计 + TANH分数转化 + STAR行为面谈AI分析 + 四四五人才模型评分 + PPTX报告组装
++ 问卷管理(Survey/Participant/Response CRUD)
+"""
+
+import json
+import math
+import os
+import secrets
+from pathlib import Path
+from typing import Any
+from datetime import datetime
+from loguru import logger
+
+DATA_DIR = Path(__file__).parent.parent.parent / "data" / "assessment"
+
+
+# ──────────────────────────────────────────────
+# OPI 评分
+# ──────────────────────────────────────────────
+
+def load_opi_questions() -> dict:
+    path = DATA_DIR / "opi_questions.json"
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def score_opi(responses: dict[str, dict], questions: list[dict]) -> dict:
+    """计算OPI维度得分（含正负分分离）
+
+    Returns:
+        {dimension_scores, positive_scores, negative_scores,
+         normalized_scores, ts_category_score, ...}
+    """
+    dim_scores: dict[str, float] = {}
+    dim_positive: dict[str, int] = {}
+    dim_negative: dict[str, int] = {}
+    dim_item_counts: dict[str, int] = {}
+
+    for q in questions:
+        for item in q["items"]:
+            code = item["dim_code"]
+            if code not in dim_scores:
+                dim_scores[code] = 0
+                dim_positive[code] = 0
+                dim_negative[code] = 0
+                dim_item_counts[code] = 0
+            dim_item_counts[code] += 1
+
+    for q_idx_str, selection in responses.items():
+        q_idx = int(q_idx_str)
+        if q_idx >= len(questions):
+            continue
+        q = questions[q_idx]
+        most_idx = selection.get("most")
+        least_idx = selection.get("least")
+
+        for i, item in enumerate(q["items"]):
+            code = item["dim_code"]
+            if i == most_idx:
+                dim_scores[code] += 1
+                dim_positive[code] += 1
+            elif i == least_idx:
+                dim_scores[code] -= 1
+                dim_negative[code] -= 1
+
+    def cat_avg(codes, score_map):
+        vals = [score_map.get(c, 0) for c in codes if c in score_map]
+        return round(sum(vals) / len(vals), 1) if vals else 0
+
+    ts_codes = sorted([c for c in dim_scores if c.startswith("TS")])
+    fe_codes = sorted([c for c in dim_scores if c.startswith("FE")])
+    rp_codes = sorted([c for c in dim_scores if c.startswith("RP")])
+
+    return {
+        "dimension_scores": dim_scores,
+        "positive_scores": dim_positive,
+        "negative_scores": dim_negative,
+        "item_counts": dim_item_counts,
+        "ts_category_score": cat_avg(ts_codes, dim_scores),
+        "fe_category_score": cat_avg(fe_codes, dim_scores),
+        "rp_category_score": cat_avg(rp_codes, dim_scores),
+    }
+
+
+def compute_consistency(positive_scores: dict, negative_scores: dict) -> dict:
+    """一致性/信度统计
+
+    不一致性 = 2 * MIN(P, |N|) / (P + |N|)
+    规则: >60% 维度不一致, >50%维度超10个 → 答卷无效
+    """
+    dim_consistency = {}
+    inconsistent_dims = []
+    over50_count = 0
+
+    for code in positive_scores:
+        p = positive_scores[code]
+        n = abs(negative_scores.get(code, 0))
+        total = p + n
+
+        if total == 0:
+            inconsistency = 0.0
+        else:
+            inconsistency = 2 * min(p, n) / total
+
+        is_inconsistent = inconsistency > 0.6
+        is_over50 = inconsistency > 0.5
+
+        if is_inconsistent:
+            inconsistent_dims.append(code)
+        if is_over50:
+            over50_count += 1
+
+        dim_consistency[code] = {
+            "positive": p,
+            "negative_abs": n,
+            "inconsistency": round(inconsistency, 4),
+            "inconsistency_pct": f"{inconsistency:.1%}",
+            "is_inconsistent": is_inconsistent,
+            "is_over50": is_over50,
+        }
+
+    is_valid = over50_count <= 10
+
+    return {
+        "dimensions": dim_consistency,
+        "inconsistent_dims": inconsistent_dims,
+        "inconsistent_count": len(inconsistent_dims),
+        "over50_count": over50_count,
+        "is_valid": is_valid,
+        "validity_note": "答卷有效" if is_valid else "答卷无效（随意作答）",
+    }
+
+
+def tanh_transform(
+    scores: dict[str, float],
+    B: float = 4.5,
+    p: float = 1.5,
+    k: float = 0.03,
+    U: float = 10,
+    L: float = 1,
+) -> dict[str, float]:
+    """TANH 非线性正态化转化
+
+    S_orig >= 0: S_new = B + (U - B) * TANH(k * S_orig^p)
+    S_orig <  0: S_new = B + (B - L) * TANH(k * |S_orig|^p)
+    """
+    converted = {}
+    for code, s_orig in scores.items():
+        if s_orig >= 0:
+            s_new = B + (U - B) * math.tanh(k * (s_orig ** p))
+        else:
+            s_new = B + (B - L) * math.tanh(k * (abs(s_orig) ** p))
+        converted[code] = round(s_new, 1)
+    return converted
+
+
+def analyze_opi(responses: dict, questions: list) -> dict:
+    """完整OPI分析: 评分 + 一致性 + TANH转化"""
+    scoring = score_opi(responses, questions)
+    consistency = compute_consistency(scoring["positive_scores"], scoring["negative_scores"])
+    converted = tanh_transform(scoring["dimension_scores"])
+
+    def cat_avg(codes, score_map):
+        vals = [score_map.get(c, 0) for c in codes if c in score_map]
+        return round(sum(vals) / len(vals), 1) if vals else 0
+
+    ts = [c for c in converted if c.startswith("TS")]
+    fe = [c for c in converted if c.startswith("FE")]
+    rp = [c for c in converted if c.startswith("RP")]
+
+    return {
+        "dimension_scores": scoring["dimension_scores"],
+        "positive_scores": scoring["positive_scores"],
+        "negative_scores": scoring["negative_scores"],
+        "consistency": consistency,
+        "converted_scores": converted,
+        "ts_category": cat_avg(ts, converted),
+        "fe_category": cat_avg(fe, converted),
+        "rp_category": cat_avg(rp, converted),
+    }
+
+
+# ──────────────────────────────────────────────
+# OPI 报告生成
+# ──────────────────────────────────────────────
+
+def load_report_mappings() -> dict:
+    path = DATA_DIR / "opi_report_mappings.json"
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def map_dimensions_to_competencies(
+    converted_scores: dict[str, float],
+    mapping_dims: list[dict],
+) -> list[dict]:
+    """将32维度TANH转化分聚合为能力分数"""
+    results = []
+    for dim in mapping_dims:
+        opi_dims = dim["opi_dims"]
+        vals = [converted_scores.get(d, 4.5) for d in opi_dims if d in converted_scores]
+        avg = round(sum(vals) / len(vals), 1) if vals else 4.5
+        level = "高" if avg >= 6.5 else ("中" if avg >= 3.5 else "低")
+        results.append({
+            "code": dim["code"],
+            "name": dim["name"],
+            "score": avg,
+            "level": level,
+            "opi_dims": opi_dims,
+            "low_desc": dim.get("low_desc", ""),
+            "high_desc": dim.get("high_desc", ""),
+        })
+    return results
+
+
+def generate_profile_report(converted_scores: dict, consistency: dict) -> dict:
+    """生成 Profile 报告数据"""
+    mappings = load_report_mappings()
+    dims = mappings["profile"]["dimensions"]
+
+    categories = {"TS": [], "FE": [], "RP": []}
+    for d in dims:
+        code = d["code"]
+        score = converted_scores.get(code, 4.5)
+        cat = d["category"]
+        categories[cat].append({
+            "code": code,
+            "name": d["name"],
+            "score": score,
+            "low_label": d["low_label"],
+            "high_label": d["high_label"],
+            "low_desc": d["low_desc"],
+            "high_desc": d["high_desc"],
+            "interpretation": d["high_desc"] if score >= 5.5 else d["low_desc"],
+        })
+
+    return {
+        "type": "profile",
+        "title": "OPI 职业个性简介",
+        "categories": {
+            "TS": {"name": "思维策略", "dimensions": categories["TS"]},
+            "FE": {"name": "情感与情绪", "dimensions": categories["FE"]},
+            "RP": {"name": "人际关系", "dimensions": categories["RP"]},
+        },
+        "consistency": consistency,
+    }
+
+
+def generate_competency_report(converted_scores: dict, report_type: str) -> dict:
+    """生成能力报告（通用/销售/领导力）"""
+    mappings = load_report_mappings()
+    report_config = mappings["competency_reports"].get(report_type)
+    if not report_config:
+        return {"error": f"Unknown report type: {report_type}"}
+
+    comp_dims = map_dimensions_to_competencies(converted_scores, report_config["dimensions"])
+
+    return {
+        "type": report_type,
+        "title": report_config["name"],
+        "description": report_config["description"],
+        "dimensions": comp_dims,
+    }
+
+
+# ──────────────────────────────────────────────
+# STAR AI 提取 & 四四五评分
+# ──────────────────────────────────────────────
+
+STAR_EXTRACT_PROMPT = """你是一位资深的组织发展顾问。请从行为面谈记录中提取一个STAR案例。
+
+请严格按照STAR框架提取，返回JSON格式：
+{
+    "situation": "现状：被试者当时面临的关键问题或挑战（含背景、角色、组织状态）",
+    "target": "目标：该事项想要达成的具体目标是什么",
+    "action": "行动：被试者为了实现上述目标，亲自采取了哪些关键行动（按编号列出，必须是明确做过的有针对性的行动，不是假想的）",
+    "result": "结果：做了这些行动后产生的具体结果（必须与行动直接相关，且是被试者本人实现的，不是公司、他人或外部力量促成的）"
+}
+
+要求：
+1. 尽量使用被试者的原话，保留关键细节
+2. action 必须是被试者明确做过的事，不是想法或计划
+3. result 必须与 action 直接因果相关，且区分个人贡献与组织/他人贡献
+4. 提取本段文本中最突出的一个STAR案例"""
+
+
+STAR_SCORING_PROMPT = """你是一位资深的人才评估专家，请根据STAR案例，按照"四四五人才模型"进行评估。
+
+## 四四五人才模型
+
+### 四层管理站位
+- 战略决策层: 战略方向制定者，担负企业战略制定与关键决策
+- 战略执行层: 战略执行者，新业务或关键问题突破者
+- 部门运营层: 部门全面经营者，负责日常管理
+- 业务执行层: 执行实操者，业务能手
+
+### 四项管理能力 (每项: 具备/不足/缺失)
+- 战略能力: 制定、实践战略并取得结果
+- 变革能力: 管理转变和变革
+- 高效体系构建能力: 构建高效率的体系
+- 人才队伍建设能力: 提升员工能力和敬业度
+
+### 五项基本素质 (每项: 0-3级)
+- 主动性: 0=不主动, 1=主动行动, 2=主动思考快速行动, 3=未雨绸缪提前行动
+- 概念思维: 0=想不清看不明, 1=简单类比, 2=触类旁通, 3=深入浅出
+- 影响力: 0=不能影响, 1=直接说服, 2=设身处地, 3=综合策略
+- 成就导向: 0=安于现状, 1=追求更好, 2=自设挑战性目标, 3=敢冒经过评估的风险
+- 坚韧性: 0=扛不住, 1=压不垮, 2=干得成, 3=解除掉
+
+### 人才类型判定
+- 开创型人才: 五项素质全部≥2
+- 守成型人才: 五项素质全部≥1，且坚韧性≥2
+- 执行型人才: 五项素质全部≥1
+- 非人才: 五项素质中有0
+
+### 现岗胜任度
+- 完全胜任: 站位匹配 + 管理能力全部具备
+- 基本胜任: 站位匹配 + 管理能力部分具备
+- 暂不胜任: 站位不匹配或管理能力缺失
+
+请返回JSON格式：
+{
+    "management_level": "实际站位(四层之一)",
+    "management_capabilities": {
+        "战略能力": "具备/不足/缺失",
+        "变革能力": "具备/不足/缺失",
+        "高效体系构建能力": "具备/不足/缺失",
+        "人才队伍建设能力": "具备/不足/缺失"
+    },
+    "potential_qualities": {
+        "主动性": 0,
+        "概念思维": 0,
+        "影响力": 0,
+        "成就导向": 0,
+        "坚韧性": 0
+    },
+    "talent_type": "开创型/守成型/执行型/非人才",
+    "position_match": "站位匹配/站位不匹配",
+    "competency_level": "完全胜任/基本胜任/暂不胜任",
+    "evaluation_opinion": "胜任度评价意见(2-3句话)",
+    "deployment_suggestion": "任用建议(1-2句话)"
+}"""
+
+
+async def extract_star(transcript_text: str) -> dict:
+    """AI提取STAR要素"""
+    from app.services.ai_client import AIClient
+
+    ai = AIClient()
+    result = await ai.chat_json(
+        system_prompt=STAR_EXTRACT_PROMPT,
+        user_prompt=f"以下是行为面谈记录，请提取STAR要素：\n\n{transcript_text}",
+    )
+    return result
+
+
+async def extract_star_for_case(transcript_text: str) -> dict:
+    """AI提取单个案例的STAR要素（用于逐案例分段提取）"""
+    import uuid
+    from app.services.ai_client import AIClient
+
+    ai = AIClient()
+    star = await ai.chat_json(
+        system_prompt=STAR_EXTRACT_PROMPT,
+        user_prompt=f"以下是行为面谈记录的一个片段，请提取其中最突出的STAR案例：\n\n{transcript_text}",
+    )
+    return {
+        "id": str(uuid.uuid4())[:8],
+        "star_elements": {
+            "situation": star.get("situation", ""),
+            "target": star.get("target", star.get("task", "")),
+            "action": star.get("action", ""),
+            "result": star.get("result", ""),
+        },
+    }
+
+
+async def score_four_five(star_elements: dict, employee_name: str = "", position: str = "") -> dict:
+    """AI四四五评分"""
+    from app.services.ai_client import AIClient
+
+    ai = AIClient()
+    star_text = json.dumps(star_elements, ensure_ascii=False, indent=2)
+    user_msg = f"被评估人: {employee_name or '未知'}\n职位: {position or '未知'}\n\nSTAR案例:\n{star_text}"
+
+    result = await ai.chat_json(
+        system_prompt=STAR_SCORING_PROMPT,
+        user_prompt=user_msg,
+    )
+    return result
+
+
+# ──────────────────────────────────────────────
+# PPTX 报告组装
+# ──────────────────────────────────────────────
+
+def assemble_report_slides(
+    session_name: str,
+    client_name: str,
+    star_assessments: list[dict],
+    opi_profiles: list[dict],
+) -> list[dict]:
+    """组装PPTX报告slide数据
+
+    返回 pptx_renderer_v2 兼容的 slides 列表
+    """
+    slides = []
+
+    # 封面
+    slides.append({
+        "title": "人才评估整体情况",
+        "subtitle": f"{client_name or session_name}",
+        "layout": "TITLE_01",
+    })
+
+    # 总体概况
+    total = len(star_assessments)
+    level_dist = {"战略决策层": 0, "战略执行层": 0, "部门运营层": 0, "业务执行层": 0, "非管理层": 0}
+    talent_dist = {"开创型人才": 0, "守成型人才": 0, "执行型人才": 0, "非人才": 0}
+
+    for a in star_assessments:
+        props = a.get("properties", {})
+        level = props.get("management_level", "")
+        level_dist[level] = level_dist.get(level, 0) + 1
+        tt = props.get("talent_type", "")
+        key = f"{tt}人才" if tt in ("开创型", "守成型", "执行型") else tt
+        talent_dist[key] = talent_dist.get(key, 0) + 1
+
+    slides.append({
+        "title": f"评估人员层级分布情况",
+        "key_message": f"本次关键人才盘点共涉及{total}人",
+        "bullets": [f"{k}: {v}人" for k, v in level_dist.items() if v > 0],
+        "layout": "BULLET_01",
+    })
+
+    slides.append({
+        "title": "五项素质人才类型评估情况",
+        "bullets": [f"{k}: {v}人 ({round(v/total*100,1) if total else 0}%)" for k, v in talent_dist.items() if v > 0],
+        "layout": "BULLET_01",
+    })
+
+    # 人才总览表
+    table_rows = []
+    for i, a in enumerate(star_assessments, 1):
+        p = a.get("properties", {})
+        pq = p.get("potential_qualities", {})
+        table_rows.append({
+            "序号": str(i),
+            "姓名": p.get("employee_name", ""),
+            "部门/项目": p.get("department", ""),
+            "职位": p.get("position", ""),
+            "实际站位": p.get("management_level", ""),
+            "站位匹配": p.get("position_match", ""),
+            "主动性": str(pq.get("主动性", "")),
+            "概念思维": str(pq.get("概念思维", "")),
+            "影响力": str(pq.get("影响力", "")),
+            "成就导向": str(pq.get("成就导向", "")),
+            "坚韧性": str(pq.get("坚韧性", "")),
+            "人才类型": p.get("talent_type", ""),
+        })
+
+    slides.append({
+        "title": "关键人才评估总览",
+        "table": table_rows,
+        "layout": "TABLE_01",
+    })
+
+    # 每人评估卡片
+    for a in star_assessments:
+        p = a.get("properties", {})
+        name = p.get("employee_name", "未知")
+        pos = p.get("position", "")
+
+        # STAR案例
+        star = p.get("star_elements", {})
+        if star:
+            star_bullets = []
+            for key, label in [("situation", "S"), ("task", "T"), ("action", "A"), ("result", "R")]:
+                if star.get(key):
+                    star_bullets.append(f"{label}: {star[key][:200]}")
+            slides.append({
+                "title": f"人才评估报告：{name} {pos}",
+                "bullets": star_bullets[:6],
+                "layout": "BULLET_01",
+            })
+
+        # 评估结果
+        mc = p.get("management_capabilities", {})
+        pq = p.get("potential_qualities", {})
+        eval_bullets = [
+            f"管理站位: {p.get('management_level', '')} ({p.get('position_match', '')})",
+            f"战略能力: {mc.get('战略能力', '')} | 变革能力: {mc.get('变革能力', '')}",
+            f"高效体系构建: {mc.get('高效体系构建能力', '')} | 人才队伍建设: {mc.get('人才队伍建设能力', '')}",
+            f"五项素质: {'/'.join(str(v) for v in pq.values())}",
+            f"人才类型: {p.get('talent_type', '')} | 胜任度: {p.get('competency_level', '')}",
+        ]
+        if p.get("evaluation_opinion"):
+            eval_bullets.append(f"评价: {p['evaluation_opinion']}")
+        if p.get("deployment_suggestion"):
+            eval_bullets.append(f"建议: {p['deployment_suggestion']}")
+
+        slides.append({
+            "title": f"{name} {pos} — 评估结果",
+            "bullets": eval_bullets,
+            "layout": "BULLET_01",
+        })
+
+    return slides
+
+
+# ──────────────────────────────────────────────
+# 问卷管理 Survey / Participant / Response
+# ──────────────────────────────────────────────
+
+def _get_svc():
+    from app.services.kernel.object_service import ObjectService
+    from app.kernel.database import get_db
+    return ObjectService(get_db())
+
+
+def _now_iso() -> str:
+    return datetime.utcnow().isoformat()
+
+
+def _gen_token() -> str:
+    return secrets.token_urlsafe(16)
+
+
+# --- Survey CRUD ---
+
+def create_survey(project_id: str, title: str, template: str,
+                  description: str = "", anonymous: bool = False,
+                  deadline: str | None = None) -> dict:
+    from app.models.kernel.meta_model import ObjectCreate
+    svc = _get_svc()
+    props = {
+        "project_id": project_id,
+        "title": title,
+        "description": description,
+        "template": template,
+        "status": "draft",
+        "anonymous": anonymous,
+        "deadline": deadline,
+        "created_at": _now_iso(),
+    }
+    return svc.create_object(ObjectCreate(model_key="Assessment_Survey", properties=props))
+
+
+def get_survey(key: str) -> dict | None:
+    svc = _get_svc()
+    return svc.get_object(key)
+
+
+def list_surveys(project_id: str) -> list[dict]:
+    svc = _get_svc()
+    items = svc.list_objects("Assessment_Survey", limit=200)
+    return [s for s in items if s.get("properties", {}).get("project_id") == project_id]
+
+
+# 可经 PATCH 修改的问卷字段。问卷内容（题目/章节/量表）也走这里。
+# 发布后再改只影响后续作答；已提交的 response 保留提交时的 survey_version。
+SURVEY_UPDATABLE_FIELDS = (
+    "title", "description", "anonymous", "deadline", "template",
+    "questions", "sections", "scoring_model",
+    "share_token", "collect_identity", "send_config",
+    "source_docx", "import_warnings",
+)
+
+
+def update_survey(key: str, updates: dict) -> dict:
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        raise ValueError(f"Survey {key} not found")
+    props = existing.get("properties", {})
+    for k in SURVEY_UPDATABLE_FIELDS:
+        if k in updates:
+            props[k] = updates[k]
+    svc._object_repo.update(key, {"properties": props})
+    return svc.get_object(key)
+
+
+def publish_survey(key: str) -> dict:
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        raise ValueError(f"Survey {key} not found")
+    props = existing.get("properties", {})
+    props["status"] = "published"
+    props["published_at"] = _now_iso()
+    svc._object_repo.update(key, {"properties": props})
+    return svc.get_object(key)
+
+
+def close_survey(key: str) -> dict:
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        raise ValueError(f"Survey {key} not found")
+    props = existing.get("properties", {})
+    props["status"] = "closed"
+    svc._object_repo.update(key, {"properties": props})
+    return svc.get_object(key)
+
+
+def delete_survey(key: str) -> bool:
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        return False
+    if existing.get("properties", {}).get("status") != "draft":
+        raise ValueError("Only draft surveys can be deleted")
+    svc.delete_object(key)
+    return True
+
+
+# --- Participant CRUD ---
+
+def add_participant_rows(survey_key: str, project_id: str, rows: list[dict]) -> list[dict]:
+    """按行批量建参与者。每行可带 name/department/email/wechat/employee_id。"""
+    from app.models.kernel.meta_model import ObjectCreate
+    svc = _get_svc()
+    now = _now_iso()
+    results = []
+    for row in rows:
+        name = str(row.get("name", "")).strip()
+        if not name:
+            continue
+        props = {
+            "survey_id": survey_key,
+            "project_id": project_id,
+            "name": name,
+            "department": row.get("department", "") or "",
+            "email": row.get("email", "") or "",
+            "wechat": row.get("wechat", "") or "",
+            "employee_id": row.get("employee_id", "") or "",
+            "invite_token": _gen_token(),
+            "status": "invited",
+            "invited_at": now,
+        }
+        obj = svc.create_object(ObjectCreate(model_key="Assessment_Participant", properties=props))
+        results.append(obj)
+    return results
+
+
+def add_participants(survey_key: str, project_id: str, names: list[str],
+                     department: str = "") -> list[dict]:
+    return add_participant_rows(
+        survey_key, project_id,
+        [{"name": name, "department": department} for name in names],
+    )
+
+
+def list_participants(survey_key: str) -> list[dict]:
+    svc = _get_svc()
+    items = svc.list_objects("Assessment_Participant", limit=500)
+    return [p for p in items if p.get("properties", {}).get("survey_id") == survey_key]
+
+
+def get_participant_by_token(invite_token: str) -> dict | None:
+    svc = _get_svc()
+    items = svc.list_objects("Assessment_Participant", limit=500)
+    for p in items:
+        if p.get("properties", {}).get("invite_token") == invite_token:
+            return p
+    return None
+
+
+def delete_participant(participant_key: str) -> bool:
+    svc = _get_svc()
+    existing = svc.get_object(participant_key)
+    if not existing:
+        return False
+    svc.delete_object(participant_key)
+    return True
+
+
+# --- Response CRUD ---
+
+def create_or_update_response(survey_key: str, project_id: str,
+                              participant_key: str, participant_name: str,
+                              template: str, answers: dict,
+                              status: str = "in_progress",
+                              extra_props: dict | None = None) -> dict:
+    from app.models.kernel.meta_model import ObjectCreate
+    svc = _get_svc()
+
+    # Check for existing response
+    existing_response = _find_response(svc, survey_key, participant_key)
+    now = _now_iso()
+
+    if existing_response:
+        key = existing_response["_key"]
+        props = existing_response.get("properties", {})
+        props["answers"] = answers
+        props["status"] = status
+        if status == "submitted":
+            props["submitted_at"] = now
+        props.update(extra_props or {})
+        svc._object_repo.update(key, {"properties": props})
+        return svc.get_object(key)
+    else:
+        props = {
+            "survey_id": survey_key,
+            "project_id": project_id,
+            "participant_key": participant_key,
+            "participant_name": participant_name,
+            "template": template,
+            "status": status,
+            "answers": answers,
+            "started_at": now,
+        }
+        props.update(extra_props or {})
+        return svc.create_object(ObjectCreate(model_key="Assessment_Response", properties=props))
+
+
+def submit_response_opi(survey_key: str, project_id: str,
+                        participant_key: str, participant_name: str,
+                        answers: dict) -> dict:
+    """Submit OPI response: save + run analyze_opi + update participant status"""
+    from app.models.kernel.meta_model import ObjectCreate
+    svc = _get_svc()
+
+    now = _now_iso()
+
+    # Run OPI analysis
+    questions_data = load_opi_questions()
+    questions = questions_data["questions"]
+    result = analyze_opi(answers, questions)
+
+    # Create or update response with analysis
+    existing_response = _find_response(svc, survey_key, participant_key)
+
+    analysis_props = {
+        "survey_id": survey_key,
+        "project_id": project_id,
+        "participant_key": participant_key,
+        "participant_name": participant_name,
+        "template": "opi",
+        "status": "submitted",
+        "answers": answers,
+        "converted_scores": result["converted_scores"],
+        "consistency": result["consistency"],
+        "dimension_scores": result["dimension_scores"],
+        "positive_scores": result["positive_scores"],
+        "negative_scores": result["negative_scores"],
+        "ts_category": result["ts_category"],
+        "fe_category": result["fe_category"],
+        "rp_category": result["rp_category"],
+        "submitted_at": now,
+    }
+
+    if existing_response:
+        key = existing_response["_key"]
+        svc._object_repo.update(key, {"properties": analysis_props})
+        response = svc.get_object(key)
+    else:
+        analysis_props["started_at"] = now
+        response = svc.create_object(ObjectCreate(model_key="Assessment_Response", properties=analysis_props))
+
+    # Update participant status
+    _update_participant_status(svc, participant_key, response["_key"])
+
+    return {"response": response, "analysis": result}
+
+
+def get_response(response_key: str) -> dict | None:
+    svc = _get_svc()
+    return svc.get_object(response_key)
+
+
+def list_responses(survey_key: str) -> list[dict]:
+    svc = _get_svc()
+    items = svc.list_objects("Assessment_Response", limit=500)
+    return [r for r in items if r.get("properties", {}).get("survey_id") == survey_key]
+
+
+# --- Stats ---
+
+def compute_survey_stats(survey_key: str) -> dict:
+    participants = list_participants(survey_key)
+    total = len(participants)
+    invited = sum(1 for p in participants if p.get("properties", {}).get("status") == "invited")
+    in_progress = sum(1 for p in participants if p.get("properties", {}).get("status") == "in_progress")
+    completed = sum(1 for p in participants if p.get("properties", {}).get("status") == "completed")
+
+    by_dept: dict[str, dict] = {}
+    for p in participants:
+        props = p.get("properties", {})
+        dept = props.get("department", "未分组")
+        if dept not in by_dept:
+            by_dept[dept] = {"total": 0, "completed": 0}
+        by_dept[dept]["total"] += 1
+        if props.get("status") == "completed":
+            by_dept[dept]["completed"] += 1
+
+    return {
+        "total": total,
+        "invited": invited,
+        "in_progress": in_progress,
+        "completed": completed,
+        "completion_rate": round(completed / total, 3) if total > 0 else 0,
+        "by_department": by_dept,
+    }
+
+
+# --- Internal helpers ---
+
+def _find_response(svc, survey_key: str, participant_key: str) -> dict | None:
+    items = svc.list_objects("Assessment_Response", limit=500)
+    for r in items:
+        props = r.get("properties", {})
+        if props.get("survey_id") == survey_key and props.get("participant_key") == participant_key:
+            return r
+    return None
+
+
+def _update_participant_status(svc, participant_key: str, response_key: str):
+    existing = svc.get_object(participant_key)
+    if not existing:
+        return
+    props = existing.get("properties", {})
+    props["status"] = "completed"
+    props["response_key"] = response_key
+    props["completed_at"] = _now_iso()
+    svc._object_repo.update(participant_key, {"properties": props})

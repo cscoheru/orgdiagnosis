@@ -16,6 +16,11 @@ import {
   Rocket,
   ChevronDown,
   ChevronRight,
+  Users,
+  Brain,
+  Target,
+  BarChart3,
+  ClipboardCheck,
 } from 'lucide-react';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -63,6 +68,14 @@ const WORKFLOW_DEFS: { id: string; name: string; href: string; icon: React.React
   { id: 'proposal', name: '需求分析', href: 'proposal', icon: <FileText size={16} /> },
   { id: 'diagnosis', name: '调研诊断', href: 'diagnosis', icon: <Search size={16} /> },
   { id: 'delivery', name: '交付执行', href: 'delivery', icon: <Rocket size={16} /> },
+];
+
+const COLLAB_TOOLS = [
+  { id: 'cowork', name: '智能共创', icon: <Users size={16} /> },
+  { id: 'competency', name: '能力研讨', icon: <Brain size={16} /> },
+  { id: 'strategy', name: '战略', icon: <Target size={16} /> },
+  { id: 'performance', name: '绩效', icon: <BarChart3 size={16} /> },
+  { id: 'assessment', name: '人才测评', icon: <ClipboardCheck size={16} /> },
 ];
 
 interface ProjectLifecycleSidebarProps {
@@ -224,6 +237,31 @@ export default function ProjectLifecycleSidebar({ className = '' }: ProjectLifec
           );
         })}
 
+      </div>
+
+      {/* 协作工具 */}
+      <div className="py-3 border-t border-gray-100">
+        <div className="px-4 py-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
+          协作工具
+        </div>
+
+        {COLLAB_TOOLS.map(tool => {
+          const isActive = pathname.endsWith(`/${tool.id}`);
+          return (
+            <Link
+              key={tool.id}
+              href={`/projects/${projectId}/${tool.id}`}
+              className={`w-full flex items-center gap-2.5 px-4 py-2 text-sm transition-colors ${
+                isActive
+                  ? 'text-blue-700 bg-blue-50 font-medium'
+                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+              }`}
+            >
+              <span className={isActive ? 'text-blue-600' : 'text-gray-400'}>{tool.icon}</span>
+              <span className="truncate">{tool.name}</span>
+            </Link>
+          );
+        })}
       </div>
     </nav>
   );

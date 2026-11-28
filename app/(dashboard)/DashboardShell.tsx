@@ -20,6 +20,11 @@ import {
   Target,
   FileOutput,
   GitGraph,
+  Users,
+  BarChart3,
+  ClipboardCheck,
+  Search,
+  Rocket,
 } from 'lucide-react';
 
 interface DashboardShellProps {
@@ -65,8 +70,18 @@ export default function DashboardShell({ children }: DashboardShellProps) {
         { name: '智能共创', href: `/projects/${currentProjectId}/cowork`, icon: <Sparkles size={18} /> },
         { name: '能力研讨', href: `/projects/${currentProjectId}/competency`, icon: <Brain size={18} /> },
         { name: '战略解码', href: `/projects/${currentProjectId}/strategy`, icon: <Target size={18} /> },
+        { name: 'OPI测评', href: `/projects/${currentProjectId}/assessment`, icon: <ClipboardCheck size={18} /> },
+        { name: '3F人才评估', href: `/projects/${currentProjectId}/threef-assessment`, icon: <Users size={18} /> },
+        { name: '绩效管理', href: `/projects/${currentProjectId}/performance`, icon: <BarChart3 size={18} /> },
+      ],
+    },
+    {
+      title: '项目工作流',
+      items: [
+        { name: '需求分析', href: `/projects/${currentProjectId}/proposal`, icon: <FileText size={18} /> },
+        { name: '调研诊断', href: `/projects/${currentProjectId}/diagnosis`, icon: <Search size={18} /> },
         { name: '报告输出', href: `/projects/${currentProjectId}/report`, icon: <FileOutput size={18} /> },
-        { name: '绩效管理', href: `/projects/${currentProjectId}/performance`, icon: <Target size={18} /> },
+        { name: '交付执行', href: `/projects/${currentProjectId}/delivery`, icon: <Rocket size={18} /> },
       ],
     }] : []),
     {

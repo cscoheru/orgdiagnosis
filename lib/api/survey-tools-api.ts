@@ -1,0 +1,183 @@
+import type {
+  GenericPublicSurvey,
+  ImportPreview,
+  RosterImportResult,
+  ScoringModel,
+  SurveyAnalysis,
+  SurveyAnswers,
+  SurveyLinks,
+  SurveyQuestion,
+  SurveySection,
+} from '@/types/survey';
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+/** 统一解析错误：FastAPI 的 HTTPException 把原因放在 detail 里，要透给用户。 */
+async function readError(res: Response): Promise<string> {
+  try {
+    const body = await res.json();
+    const detail = body?.detail ?? body?.error;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+      return detail.map((d: { msg?: string }) => d.msg || JSON.stringify(d)).join('；');
+    }
+    if (detail) return JSON.stringify(detail);
+  } catch { /* 非 JSON 响应 */ }
+  return `请求失败（${res.status}）`;
+}
+
+async function jsonFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<T>;
+}
+
+/** 上传文件：不能带 Content-Type，浏览器要自己加 boundary。 */
+async function uploadFetch<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await readError(res));
+  return res.json() as Promise<T>;
+}
+
+// ── 导入与编辑 ──
+
+export async function previewDocxImport(file: File): Promise<ImportPreview> {
+  return uploadFetch<ImportPreview>('/api/v1/assessment/surveys/import/preview', file);
+}
+
+export async function applyDocxImport(
+  key: string,
+  payload: ImportPreview,
+): Promise<{ survey: unknown; scale_summary: ImportPreview['scale_summary']; fingerprint: string }> {
+  return jsonFetch(`/api/v1/assessment/surveys/${key}/import`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateQuestions(
+  key: string,
+  questions: SurveyQuestion[],
+  sections: SurveySection[],
+): Promise<{ survey: unknown }> {
+  return jsonFetch(`/api/v1/assessment/surveys/${key}/questions`, {
+    method: 'PATCH',
+    body: JSON.stringify({ questions, sections }),
+  });
+}
+
+export async function updateScale(key: string, scoringModel: ScoringModel) {
+  return jsonFetch<{ survey: unknown }>(`/api/v1/assessment/surveys/${key}/scale`, {
+    method: 'PATCH',
+    body: JSON.stringify({ scoring_model: scoringModel }),
+  });
+}
+
+export async function regenerateScale(key: string) {
+  return jsonFetch<{ scoring_model: ScoringModel; scale_summary: ImportPreview['scale_summary'] }>(
+    `/api/v1/assessment/surveys/${key}/scale/regenerate`,
+    { method: 'POST' },
+  );
+}
+
+// ── 名单与链接 ──
+
+export async function importRoster(key: string, file: File): Promise<RosterImportResult> {
+  return uploadFetch<RosterImportResult>(`/api/v1/assessment/surveys/${key}/participants/import`, file);
+}
+
+export async function getSurveyLinks(key: string, baseUrl?: string): Promise<SurveyLinks> {
+  const query = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : '';
+  return jsonFetch<SurveyLinks>(`/api/v1/assessment/surveys/${key}/links${query}`);
+}
+
+export async function getShareLink(key: string): Promise<{ share_token: string; link: string }> {
+  return jsonFetch(`/api/v1/assessment/surveys/${key}/share`, { method: 'POST' });
+}
+
+// ── 导出 ──
+
+export async function downloadTracking(key: string, fmt: 'xlsx' | 'csv', baseUrl?: string) {
+  const params = new URLSearchParams({ fmt });
+  if (baseUrl) params.set('base_url', baseUrl);
+  const res = await fetch(`${API_BASE}/api/v1/assessment/surveys/${key}/participants/export?${params}`);
+  if (!res.ok) throw new Error(await readError(res));
+
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename\*=UTF-8''([^;]+)/);
+  const filename = match ? decodeURIComponent(match[1]) : `完成情况.${fmt}`;
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+// ── 发送 ──
+
+export interface SendChannels {
+  email: { available: boolean; reason: string };
+  wechat: { available: boolean; mode: string; note: string };
+}
+
+export async function getSendChannels(key: string): Promise<SendChannels> {
+  return jsonFetch<SendChannels>(`/api/v1/assessment/surveys/${key}/send/channels`);
+}
+
+export async function sendSurveyEmails(
+  key: string,
+  opts: { participant_keys?: string[]; subject?: string; body?: string; base_url?: string } = {},
+): Promise<{ sent: number; skipped: number; failed: Array<{ name: string; email: string; error: string }> }> {
+  return jsonFetch(`/api/v1/assessment/surveys/${key}/send/email`, {
+    method: 'POST',
+    body: JSON.stringify(opts),
+  });
+}
+
+// ── 统计 ──
+
+export async function getSurveyAnalysis(key: string, segmentBy?: string): Promise<SurveyAnalysis> {
+  const query = segmentBy ? `?segment_by=${encodeURIComponent(segmentBy)}` : '';
+  return jsonFetch<SurveyAnalysis>(`/api/v1/assessment/surveys/${key}/analysis${query}`);
+}
+
+// ── 公开作答（匿名共享链接） ──
+
+export async function getAnonymousSurvey(shareToken: string): Promise<GenericPublicSurvey> {
+  return jsonFetch<GenericPublicSurvey>(`/api/v1/assessment/surveys/public/a/${shareToken}`);
+}
+
+export async function submitAnonymousSurvey(
+  shareToken: string,
+  answers: SurveyAnswers,
+  identity: Record<string, string> = {},
+): Promise<{ submitted: boolean; response_key: string }> {
+  return jsonFetch(`/api/v1/assessment/surveys/public/a/${shareToken}/submit`, {
+    method: 'POST',
+    body: JSON.stringify({ answers, identity }),
+  });
+}
+
+// ── 公开作答（署名个人链接） ──
+
+export async function saveNamedProgress(token: string, answers: SurveyAnswers) {
+  return jsonFetch<{ saved: boolean; response_key: string }>(
+    `/api/v1/assessment/surveys/public/${token}/save`,
+    { method: 'POST', body: JSON.stringify({ answers }) },
+  );
+}
+
+export async function submitNamedSurvey(token: string, answers: SurveyAnswers) {
+  return jsonFetch<{ submitted: boolean }>(
+    `/api/v1/assessment/surveys/public/${token}/submit`,
+    { method: 'POST', body: JSON.stringify({ answers }) },
+  );
+}

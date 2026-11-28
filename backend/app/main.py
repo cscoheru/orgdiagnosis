@@ -14,13 +14,11 @@ from app.api.router import api_router
 from app.models.schemas import HealthResponse
 from app.middleware.auth import AuthMiddleware
 
-# Rate limiting
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+# Rate limiting（实例放在 app/rate_limit.py，路由模块共用同一个）
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-rate_limit_enabled = os.getenv("RATE_LIMIT_ENABLED", "true").lower() == "true"
-limiter = Limiter(key_func=get_remote_address, enabled=rate_limit_enabled)
+from app.rate_limit import limiter
 
 # 配置日志
 logging.basicConfig(

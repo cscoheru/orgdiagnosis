@@ -1,0 +1,129 @@
+"""完成情况导出：CSV / XLSX。
+
+用 utf-8-sig 写 CSV，Excel 双击打开才不会把中文变成乱码；XLSX 用 openpyxl
+（已经在 requirements 里，不引入新依赖）。列顺序是固定的：先身份、再链接、
+最后状态与时间，方便顾问直接把这一张表当成催办清单用。
+"""
+from __future__ import annotations
+
+import csv
+import io
+from typing import Any, Iterable
+
+TRACKING_COLUMNS = [
+    ("index", "序号", 6),
+    ("name", "姓名", 14),
+    ("department", "部门", 18),
+    ("employee_id", "工号", 12),
+    ("email", "邮箱", 26),
+    ("wechat", "微信", 16),
+    ("link", "测评链接", 58),
+    ("status", "状态", 12),
+    ("answered", "已答题数", 10),
+    ("total", "总题数", 8),
+    ("completion", "完成率", 10),
+    ("sent_at", "最近发送", 20),
+    ("started_at", "开始答题", 20),
+    ("submitted_at", "提交时间", 20),
+]
+
+STATUS_LABELS = {
+    "invited": "待作答",
+    "in_progress": "作答中",
+    "completed": "已完成",
+    "draft": "草稿",
+    "published": "已发布",
+    "closed": "已关闭",
+}
+
+
+def build_tracking_rows(
+    participants: Iterable[dict],
+    base_url: str,
+    responses_by_participant: dict[str, dict] | None = None,
+    total_questions: int = 0,
+) -> list[dict]:
+    responses_by_participant = responses_by_participant or {}
+    rows = []
+    for idx, participant in enumerate(participants, start=1):
+        props = participant.get("properties", participant)
+        pkey = participant.get("_key") or props.get("_key", "")
+        response = responses_by_participant.get(pkey, {})
+        rprops = response.get("properties", {})
+
+        answered = rprops.get("answered_count")
+        if answered is None:
+            answers = rprops.get("answers") or {}
+            answered = len([v for v in answers.values() if v not in (None, "", [], {})]) if isinstance(answers, dict) else 0
+        total = rprops.get("total_count") or total_questions
+        completion = round(answered / total, 3) if total else ""
+
+        token = props.get("invite_token", "")
+        rows.append({
+            "index": idx,
+            "name": props.get("name", ""),
+            "department": props.get("department", ""),
+            "employee_id": props.get("employee_id", ""),
+            "email": props.get("email", ""),
+            "wechat": props.get("wechat", ""),
+            "link": f"{base_url.rstrip('/')}/survey/{token}" if token else "",
+            "status": STATUS_LABELS.get(props.get("status", ""), props.get("status", "")),
+            "answered": answered,
+            "total": total,
+            "completion": f"{int(completion * 100)}%" if completion != "" else "",
+            "sent_at": props.get("last_sent_at", ""),
+            "started_at": rprops.get("started_at", ""),
+            "submitted_at": rprops.get("submitted_at", ""),
+        })
+    return rows
+
+
+def to_csv(rows: list[dict], columns: list[tuple[str, str, int]] | None = None) -> bytes:
+    columns = columns or TRACKING_COLUMNS
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([label for _, label, _ in columns])
+    for row in rows:
+        writer.writerow([_cell(row.get(key, "")) for key, _, _ in columns])
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def to_xlsx(rows: list[dict], columns: list[tuple[str, str, int]] | None = None,
+            sheet_name: str = "完成情况") -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    columns = columns or TRACKING_COLUMNS
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_name
+
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="1C1C1C")
+    for col_idx, (_, label, width) in enumerate(columns, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=label)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    for row_idx, row in enumerate(rows, start=2):
+        for col_idx, (key, _, _) in enumerate(columns, start=1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=_cell(row.get(key, "")))
+            if key == "link" and cell.value:
+                cell.hyperlink = cell.value
+                cell.font = Font(color="0563C1", underline="single")
+
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _cell(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return str(value)

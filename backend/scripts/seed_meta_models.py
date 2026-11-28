@@ -708,6 +708,161 @@ META_MODELS = [
         ],
         "description": "基础设施 — 后台任务记录",
     },
+
+    # ========== 人才测评 Assessment (4) ==========
+    {
+        "model_key": "OPI_Profile",
+        "name": "OPI测评档案",
+        "fields": [
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "employee_name", "field_type": "string", "is_required": True, "description": "被测评人姓名"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["in_progress", "completed"], "default_value": "in_progress", "description": "测评状态"},
+            {"field_name": "responses", "field_type": "object", "is_required": False, "description": "原始作答 {q_index: {most: item_idx, least: item_idx}}"},
+            {"field_name": "dimension_scores", "field_type": "object", "is_required": False, "description": "维度原始得分 {dim_code: score}"},
+            {"field_name": "normalized_scores", "field_type": "object", "is_required": False, "description": "标准化得分 {dim_code: 0-10}"},
+            {"field_name": "ts_category_score", "field_type": "float", "is_required": False, "description": "思维策略类总分(0-10)"},
+            {"field_name": "fe_category_score", "field_type": "float", "is_required": False, "description": "情感能量类总分(0-10)"},
+            {"field_name": "rp_category_score", "field_type": "float", "is_required": False, "description": "人际关系类总分(0-10)"},
+            {"field_name": "completed_at", "field_type": "datetime", "is_required": False, "description": "完成时间"},
+        ],
+        "description": "人才测评 — OPI职业个性测评档案",
+    },
+    {
+        "model_key": "STAR_Assessment",
+        "name": "STAR行为面谈评估",
+        "fields": [
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "employee_name", "field_type": "string", "is_required": True, "description": "被评估人姓名"},
+            {"field_name": "department", "field_type": "string", "is_required": False, "description": "部门"},
+            {"field_name": "position", "field_type": "string", "is_required": False, "description": "职位"},
+            {"field_name": "initial_level", "field_type": "string", "is_required": False, "description": "初始站位"},
+            {"field_name": "transcript_text", "field_type": "text", "is_required": False, "description": "原始面谈文本"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["extracting", "review", "scored"], "default_value": "extracting", "description": "评估状态"},
+            {"field_name": "star_elements", "field_type": "object", "is_required": False, "description": "STAR元素 {situation, task, action, result}"},
+            {"field_name": "management_level", "field_type": "enum", "is_required": False, "enum_options": ["战略决策层", "战略执行层", "部门运营层", "业务执行层"], "description": "四层站位-实际站位"},
+            {"field_name": "management_capabilities", "field_type": "object", "is_required": False, "description": "四项能力 {战略能力, 变革能力, 高效体系构建能力, 人才队伍建设能力: 具备/不足/缺失}"},
+            {"field_name": "potential_qualities", "field_type": "object", "is_required": False, "description": "五项素质 {主动性, 概念思维, 影响力, 成就导向, 坚韧性: 0-3}"},
+            {"field_name": "talent_type", "field_type": "enum", "is_required": False, "enum_options": ["开创型", "守成型", "执行型", "非人才"], "description": "人才类型"},
+            {"field_name": "position_match", "field_type": "string", "is_required": False, "description": "站位匹配度"},
+            {"field_name": "competency_level", "field_type": "string", "is_required": False, "description": "现岗胜任度"},
+            {"field_name": "evaluation_opinion", "field_type": "text", "is_required": False, "description": "胜任度评价意见"},
+            {"field_name": "deployment_suggestion", "field_type": "text", "is_required": False, "description": "任用建议"},
+            {"field_name": "consultant_notes", "field_type": "text", "is_required": False, "description": "顾问补充说明"},
+            {"field_name": "scored_at", "field_type": "datetime", "is_required": False, "description": "评分完成时间"},
+        ],
+        "description": "人才测评 — STAR行为面谈四四五评估",
+    },
+    {
+        "model_key": "Assessment_Session",
+        "name": "测评会话",
+        "fields": [
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "session_name", "field_type": "string", "is_required": True, "description": "测评会话名称"},
+            {"field_name": "opi_count", "field_type": "integer", "is_required": False, "default_value": 0, "description": "OPI测评完成人数"},
+            {"field_name": "star_count", "field_type": "integer", "is_required": False, "default_value": 0, "description": "STAR评估完成人数"},
+            {"field_name": "talent_distribution", "field_type": "object", "is_required": False, "description": "人才分布 {开创型:n, 守成型:n, ...}"},
+            {"field_name": "report_generated", "field_type": "boolean", "is_required": False, "default_value": False, "description": "报告是否已生成"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["active", "completed"], "default_value": "active", "description": "会话状态"},
+            {"field_name": "created_at", "field_type": "datetime", "is_required": False, "description": "创建时间"},
+        ],
+        "description": "人才测评 — 测评会话(项目级汇总)",
+    },
+    {
+        "model_key": "Assessment_Report",
+        "name": "测评报告",
+        "fields": [
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "session_id", "field_type": "string", "is_required": True, "description": "关联测评会话ID"},
+            {"field_name": "report_type", "field_type": "enum", "is_required": False, "enum_options": ["full", "opi_only", "star_only"], "default_value": "full", "description": "报告类型"},
+            {"field_name": "client_name", "field_type": "string", "is_required": False, "description": "客户名称"},
+            {"field_name": "pptx_path", "field_type": "string", "is_required": False, "description": "PPTX文件路径"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["generating", "completed", "failed"], "default_value": "generating", "description": "生成状态"},
+            {"field_name": "generated_at", "field_type": "datetime", "is_required": False, "description": "生成完成时间"},
+        ],
+        "description": "人才测评 — PPTX测评报告",
+    },
+
+    # ========== 问卷管理 Survey Management (3) ==========
+    {
+        "model_key": "Assessment_Survey",
+        "name": "测评问卷",
+        "fields": [
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "title", "field_type": "string", "is_required": True, "description": "问卷标题"},
+            {"field_name": "description", "field_type": "text", "is_required": False, "description": "问卷说明"},
+            {"field_name": "template", "field_type": "enum", "is_required": True, "enum_options": ["opi", "likert", "360", "custom"], "description": "问卷模板类型"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["draft", "published", "closed"], "default_value": "draft", "description": "问卷状态"},
+            {"field_name": "anonymous", "field_type": "boolean", "is_required": False, "default_value": False, "description": "匿名作答"},
+            {"field_name": "deadline", "field_type": "datetime", "is_required": False, "description": "截止时间"},
+            {"field_name": "created_at", "field_type": "datetime", "is_required": False, "description": "创建时间"},
+            {"field_name": "published_at", "field_type": "datetime", "is_required": False, "description": "发布时间"},
+            # --- 通用问卷引擎（custom 模板）---
+            # questions/sections/scoring_model 走 object 类型，保持内核元模型的通用性：
+            # 题目结构演进不需要再改元模型。
+            {"field_name": "questions", "field_type": "object", "is_required": False, "default_value": [], "description": "归一化题目列表"},
+            {"field_name": "sections", "field_type": "object", "is_required": False, "default_value": [], "description": "章节定义（含章节级显示条件）"},
+            {"field_name": "scoring_model", "field_type": "object", "is_required": False, "description": "量表/计分模型"},
+            {"field_name": "share_token", "field_type": "string", "is_required": False, "description": "匿名模式的共享链接令牌"},
+            {"field_name": "collect_identity", "field_type": "object", "is_required": False, "description": "匿名模式需访客自填的身份字段"},
+            {"field_name": "send_config", "field_type": "object", "is_required": False, "description": "发送配置（邮件主题/正文模板/发件人显示名）"},
+            {"field_name": "source_docx", "field_type": "string", "is_required": False, "description": "导入来源文件名（不保留原始文件）"},
+            {"field_name": "import_warnings", "field_type": "object", "is_required": False, "description": "导入时产生的待人工确认项"},
+        ],
+        "description": "问卷管理 — 测评问卷实例",
+    },
+    {
+        "model_key": "Assessment_Participant",
+        "name": "测评参与者",
+        "fields": [
+            {"field_name": "survey_id", "field_type": "string", "is_required": True, "description": "关联问卷_key"},
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "name", "field_type": "string", "is_required": True, "description": "参与者姓名"},
+            {"field_name": "department", "field_type": "string", "is_required": False, "description": "部门"},
+            {"field_name": "invite_token", "field_type": "string", "is_required": True, "description": "唯一邀请令牌"},
+            {"field_name": "response_key", "field_type": "string", "is_required": False, "description": "关联作答_key"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["invited", "in_progress", "completed"], "default_value": "invited", "description": "参与状态"},
+            {"field_name": "invited_at", "field_type": "datetime", "is_required": False, "description": "邀请时间"},
+            {"field_name": "completed_at", "field_type": "datetime", "is_required": False, "description": "完成时间"},
+            # --- 名单导入与发送追踪 ---
+            {"field_name": "email", "field_type": "string", "is_required": False, "description": "邮箱（邮件发送用）"},
+            {"field_name": "wechat", "field_type": "string", "is_required": False, "description": "微信号（人工转发用，不可自动群发）"},
+            {"field_name": "employee_id", "field_type": "string", "is_required": False, "description": "工号/编号"},
+            {"field_name": "segment", "field_type": "string", "is_required": False, "description": "序列/分组标签（如 业务管理序列）"},
+            {"field_name": "send_log", "field_type": "object", "is_required": False, "description": "发送记录 [{channel, sent_at, ok, error}]"},
+            {"field_name": "last_sent_at", "field_type": "datetime", "is_required": False, "description": "最近一次成功发送时间"},
+        ],
+        "description": "问卷管理 — 测评参与者",
+    },
+    {
+        "model_key": "Assessment_Response",
+        "name": "测评作答",
+        "fields": [
+            {"field_name": "survey_id", "field_type": "string", "is_required": True, "description": "关联问卷_key"},
+            {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
+            {"field_name": "participant_key", "field_type": "string", "is_required": True, "description": "关联参与者_key"},
+            {"field_name": "participant_name", "field_type": "string", "is_required": False, "description": "参与者姓名"},
+            {"field_name": "template", "field_type": "string", "is_required": False, "description": "问卷模板类型"},
+            {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["in_progress", "submitted"], "default_value": "in_progress", "description": "作答状态"},
+            {"field_name": "answers", "field_type": "object", "is_required": False, "description": "作答数据 {q_index: {most, least}}"},
+            {"field_name": "converted_scores", "field_type": "object", "is_required": False, "description": "TANH转化分 {dim_code: 1-10}"},
+            {"field_name": "consistency", "field_type": "object", "is_required": False, "description": "一致性分析结果"},
+            {"field_name": "dimension_scores", "field_type": "object", "is_required": False, "description": "原始维度得分"},
+            {"field_name": "positive_scores", "field_type": "object", "is_required": False, "description": "正分"},
+            {"field_name": "negative_scores", "field_type": "object", "is_required": False, "description": "负分"},
+            {"field_name": "ts_category", "field_type": "float", "is_required": False, "description": "思维策略类得分"},
+            {"field_name": "fe_category", "field_type": "float", "is_required": False, "description": "情感能量类得分"},
+            {"field_name": "rp_category", "field_type": "float", "is_required": False, "description": "人际关系类得分"},
+            {"field_name": "started_at", "field_type": "datetime", "is_required": False, "description": "开始作答时间"},
+            {"field_name": "submitted_at", "field_type": "datetime", "is_required": False, "description": "提交时间"},
+            # --- 通用问卷引擎 ---
+            {"field_name": "identity", "field_type": "object", "is_required": False, "description": "匿名模式下访客自填的身份信息"},
+            {"field_name": "scoring_result", "field_type": "object", "is_required": False, "description": "按 scoring_model 计算出的通用得分"},
+            {"field_name": "answered_count", "field_type": "integer", "is_required": False, "description": "已答题数"},
+            {"field_name": "total_count", "field_type": "integer", "is_required": False, "description": "应答题数"},
+            {"field_name": "survey_version", "field_type": "string", "is_required": False, "description": "作答时的问卷题目版本指纹"},
+        ],
+        "description": "问卷管理 — 测评作答回收",
+    },
 ]
 
 
@@ -780,10 +935,12 @@ def _build_field_definitions(fields_spec: list[dict]) -> list:
 
 
 def upgrade_meta_models(verbose: bool = False):
-    """增量升级已有元模型：合并新字段，不删除旧字段。
+    """增量升级已有元模型：合并新字段与新增枚举值，不删除任何旧定义。
 
-    遍历 META_MODELS 定义，对于已存在的模型，将新字段追加到 fields 列表中。
-    如果字段名已存在则跳过（保留数据库中的当前定义）。
+    两条升级路径：
+    1. 新字段：追加到 fields 列表；已存在同名字段则保留数据库中的定义。
+    2. 已有 enum 字段新增可选值：做**并集**合并（旧值原序保留，新值追加到尾部）。
+       只增不删 —— 删掉一个仍被存量对象使用的枚举值会让这些对象从此无法通过校验。
 
     Can be called from main.py startup or as a standalone script.
     """
@@ -811,13 +968,17 @@ def upgrade_meta_models(verbose: bool = False):
             if f["field_name"] not in existing_names
         ]
 
-        if not new_field_specs:
+        # Merge new enum options into existing enum fields (union, never remove)
+        enum_merges = _merge_enum_options(existing_fields, meta_data["fields"])
+
+        if not new_field_specs and not enum_merges:
             skipped += 1
             continue
 
-        # Merge: existing + new
+        # Merge: existing (with enum patches) + new
         new_defs = _build_field_definitions(new_field_specs)
-        merged_fields = existing_fields + [fd.model_dump() for fd in new_defs]
+        merged_fields = list(enum_merges.get("fields", existing_fields))
+        merged_fields += [fd.model_dump() for fd in new_defs]
 
         from app.models.kernel.meta_model import MetaModelUpdate
         update_data = MetaModelUpdate(fields=merged_fields)
@@ -825,13 +986,48 @@ def upgrade_meta_models(verbose: bool = False):
         upgraded += 1
 
         if verbose:
-            new_names = [f["field_name"] for f in new_field_specs]
-            print(f"  Upgraded {model_key}: +{new_names}")
+            if new_field_specs:
+                new_names = [f["field_name"] for f in new_field_specs]
+                print(f"  Upgraded {model_key}: +{new_names}")
+            for field_name, added in enum_merges.get("added", {}).items():
+                print(f"  Upgraded {model_key}: enum {field_name} += {added}")
 
     if verbose:
         print(f"Upgrade complete: {upgraded} upgraded, {skipped} skipped (not found or no new fields)")
 
     return upgraded
+
+
+def _merge_enum_options(existing_fields: list[dict], declared_fields: list[dict]) -> dict:
+    """把声明里新增的 enum 可选值并进已有字段定义。
+
+    返回 {"fields": 打补丁后的字段列表, "added": {字段名: [新增值]}}。
+    没有任何枚举需要合并时返回空 dict，调用方据此跳过写库。
+    """
+    declared = {f["field_name"]: f for f in declared_fields}
+    added: dict[str, list[str]] = {}
+    patched: list[dict] = []
+
+    for field_def in existing_fields:
+        name = field_def.get("field_name")
+        spec = declared.get(name)
+        if not spec or spec.get("field_type") != "enum" or not spec.get("enum_options"):
+            patched.append(field_def)
+            continue
+
+        current = list(field_def.get("enum_options") or [])
+        current_set = set(current)
+        new_values = [v for v in spec["enum_options"] if v not in current_set]
+
+        if new_values:
+            patched.append({**field_def, "enum_options": current + new_values})
+            added[name] = new_values
+        else:
+            patched.append(field_def)
+
+    if not added:
+        return {}
+    return {"fields": patched, "added": added}
 
 
 def main():

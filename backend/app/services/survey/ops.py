@@ -1,0 +1,375 @@
+"""问卷工具的编排层。
+
+路由只做参数校验和文件读取，真正的流程都在这里：
+导入预览 → 人工确认落库 → 名单批量建链接 → 作答计分 → 导出。
+"""
+from __future__ import annotations
+
+import secrets
+from typing import Any
+
+from app.services.survey.docx_parser import parse_docx
+from app.services.survey.exporter import build_tracking_rows, to_csv, to_xlsx
+from app.services.survey.question_types import completion, fingerprint, validate_answers
+from app.services.survey.roster import parse_roster
+from app.services.survey.scale_generator import generate_scale, summarize
+from app.services.survey.scoring import aggregate, score_response
+
+
+def preview_docx_import(data: bytes, filename: str) -> dict:
+    """解析 DOCX 并生成量表初稿。**不写库**：结果交给导入向导人工确认。"""
+    parsed = parse_docx(data)
+    scale = generate_scale(parsed.questions, parsed.sections)
+    return {
+        "title": parsed.title,
+        "intro": parsed.intro,
+        "sections": parsed.sections,
+        "questions": parsed.questions,
+        "scoring_model": scale,
+        "scale_summary": summarize(scale),
+        "warnings": parsed.warnings,
+        "confidence": parsed.confidence,
+        "stats": parsed.stats,
+        "fingerprint": fingerprint(parsed.questions),
+        "source_docx": filename,
+    }
+
+
+def apply_docx_import(survey_key: str, payload: dict) -> dict:
+    """把向导里确认过的题目/量表写回问卷。"""
+    from app.services.assessment_service import update_survey
+
+    questions = payload.get("questions") or []
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("题目为空，无法保存")
+    sections = payload.get("sections") or []
+    scale = payload.get("scoring_model") or generate_scale(questions, sections)
+
+    updates: dict[str, Any] = {
+        "template": "custom",
+        "questions": questions,
+        "sections": sections,
+        "scoring_model": scale,
+        "import_warnings": payload.get("warnings") or [],
+    }
+    if payload.get("title"):
+        updates["title"] = payload["title"]
+    if payload.get("intro"):
+        updates["description"] = payload["intro"] if isinstance(payload["intro"], str) else "\n".join(payload["intro"])
+    if payload.get("source_docx"):
+        updates["source_docx"] = payload["source_docx"]
+
+    survey = update_survey(survey_key, updates)
+    return {
+        "survey": survey,
+        "scale_summary": summarize(scale),
+        "fingerprint": fingerprint(questions),
+    }
+
+
+def regenerate_scale(survey_key: str) -> dict:
+    """题目被人工改过后重新生成量表初稿（会覆盖现有 dimensions/indicators）。"""
+    from app.services.assessment_service import get_survey, update_survey
+
+    survey = get_survey(survey_key)
+    if not survey:
+        raise ValueError("问卷不存在")
+    props = survey.get("properties", {})
+    scale = generate_scale(props.get("questions") or [], props.get("sections") or [])
+    update_survey(survey_key, {"scoring_model": scale})
+    return {"scoring_model": scale, "scale_summary": summarize(scale)}
+
+
+def bulk_import_roster(survey_key: str, project_id: str, data: bytes,
+                       filename: str = "") -> dict:
+    """名单导入 + 批量建 participant（每人一个 invite_token）。"""
+    from app.services.assessment_service import add_participant_rows
+
+    parsed = parse_roster(data, filename)
+    if not parsed["rows"]:
+        return {**parsed, "created": 0, "items": []}
+
+    items = add_participant_rows(survey_key, project_id, parsed["rows"])
+    return {
+        "created": len(items),
+        "items": items,
+        "errors": parsed["errors"],
+        "duplicates": parsed["duplicates"],
+        "columns": parsed["columns"],
+    }
+
+
+def ensure_share_token(survey_key: str, base_url: str) -> dict:
+    """匿名问卷的共享链接；首次调用时生成并持久化。"""
+    from app.services.assessment_service import get_survey, update_survey
+
+    survey = get_survey(survey_key)
+    if not survey:
+        raise ValueError("问卷不存在")
+    props = survey.get("properties", {})
+    token = props.get("share_token")
+    if not token:
+        token = secrets.token_urlsafe(16)
+        update_survey(survey_key, {"share_token": token})
+    return {"share_token": token, "link": f"{base_url.rstrip('/')}/survey/a/{token}"}
+
+
+def find_survey_by_share_token(share_token: str) -> dict | None:
+    from app.services.assessment_service import _get_svc
+
+    svc = _get_svc()
+    for item in svc.list_objects("Assessment_Survey", limit=500):
+        props = item.get("properties", {})
+        if props.get("share_token") and props.get("share_token") == share_token:
+            return item
+    return None
+
+
+def grade_submission(questions: list[dict], sections: list[dict] | None,
+                     scale: dict | None, answers: dict,
+                     identity: dict | None = None,
+                     collect_identity: list[dict] | None = None,
+                     response_key: str | None = None) -> dict:
+    """校验 + 计分。错误非空时调用方应当拒绝提交。"""
+    errors = validate_answers(questions, sections, answers, identity=identity,
+                              collect_identity=collect_identity)
+    answered, total = completion(questions, sections, answers)
+    scored = score_response(questions, scale or {}, answers, response_key=response_key) if scale else None
+    return {
+        "errors": errors,
+        "answered_count": answered,
+        "total_count": total,
+        "scoring_result": scored,
+    }
+
+
+def aggregate_survey(questions: list[dict], scale: dict, responses: list[dict],
+                     segments: dict[str, dict] | None = None) -> dict:
+    """把已提交的 response 聚合成统计结果。
+
+    只统计当天问卷版本的作答：题目改动过之后，旧版本的分母口径不同，
+    混在一起会让维度分失真。
+    """
+    current = fingerprint(questions)
+    kept: list[dict] = []
+    skipped = 0
+    for response in responses:
+        props = response.get("properties", {})
+        if props.get("status") != "submitted":
+            continue
+        version = props.get("survey_version")
+        if version and version != current:
+            skipped += 1
+            continue
+        scored = props.get("scoring_result")
+        if not scored:
+            scored = score_response(
+                questions, scale, props.get("answers") or {},
+                response_key=props.get("participant_key") or response.get("_key"),
+            )
+        scored = {**scored, "response_key": props.get("participant_key") or response.get("_key")}
+        kept.append(scored)
+
+    result = aggregate(kept, scale, segments)
+    result["skipped_other_version"] = skipped
+    result["survey_version"] = current
+    return result
+
+
+def export_tracking(survey_key: str, base_url: str, fmt: str = "xlsx") -> tuple[bytes, str]:
+    """导出完成情况。返回 (二进制内容, 文件名)。"""
+    from app.services.assessment_service import (
+        get_survey, list_participants, list_responses,
+    )
+
+    survey = get_survey(survey_key)
+    if not survey:
+        raise ValueError("问卷不存在")
+    props = survey.get("properties", {})
+    participants = list_participants(survey_key)
+    responses = list_responses(survey_key)
+    by_participant = {
+        (r.get("properties", {}).get("participant_key") or r.get("_key")): r
+        for r in responses
+    }
+    total_questions = len(props.get("questions") or [])
+
+    rows = build_tracking_rows(participants, base_url, by_participant, total_questions)
+    title = props.get("title") or "问卷"
+    if fmt == "csv":
+        return to_csv(rows), f"{_safe(title)}-完成情况.csv"
+    return to_xlsx(rows), f"{_safe(title)}-完成情况.xlsx"
+
+
+def _safe(title: str) -> str:
+    return "".join(c for c in title if c not in '\\/:*?"<>|').strip() or "问卷"
+
+
+# ──────────────────────────────────────────────
+# 题目结构体检
+# ──────────────────────────────────────────────
+
+def check_questionnaire(questions: list[dict], sections: list[dict] | None = None) -> list[str]:
+    """编辑器的保存前体检。返回问题列表，空表示可以发布。
+
+    这里只查“必然导致填答页崩掉”的结构问题，不查措辞和逻辑是否合理——
+    那是顾问的判断，不该由代码替他做决定。
+    """
+    from app.services.survey.question_types import QUESTION_TYPES
+
+    errors: list[str] = []
+    if not isinstance(questions, list):
+        return ["questions 必须是数组"]
+
+    ids: set[str] = set()
+    for idx, q in enumerate(questions, start=1):
+        if not isinstance(q, dict):
+            errors.append(f"第 {idx} 题不是对象")
+            continue
+        qid = str(q.get("id") or "").strip()
+        if not qid:
+            errors.append(f"第 {idx} 题缺少 id")
+            continue
+        if qid in ids:
+            errors.append(f"题号重复：{qid}")
+        ids.add(qid)
+
+        qtype = q.get("type")
+        if qtype not in QUESTION_TYPES:
+            errors.append(f"[{qid}] 未知题型：{qtype}")
+            continue
+        if qtype == "matrix":
+            if not q.get("rows"):
+                errors.append(f"[{qid}] 矩阵题缺少行")
+            if not q.get("columns"):
+                errors.append(f"[{qid}] 矩阵题缺少列")
+        elif qtype in ("single", "multi", "rank", "gate", "scale"):
+            if not q.get("options"):
+                errors.append(f"[{qid}] 缺少选项")
+
+    section_ids = {s.get("id") for s in (sections or []) if isinstance(s, dict)}
+    for q in questions:
+        if not isinstance(q, dict):
+            continue
+        section_id = q.get("section_id")
+        if section_id and section_ids and section_id not in section_ids:
+            errors.append(f"[{q.get('id')}] 所属章节不存在：{section_id}")
+        condition = q.get("condition") or {}
+        target = condition.get("question_id")
+        if target and target not in ids:
+            errors.append(f"[{q.get('id')}] 分支条件指向不存在的题：{target}")
+
+    return errors
+
+
+# ──────────────────────────────────────────────
+# 链接与发送
+# ──────────────────────────────────────────────
+
+def build_links(survey_key: str, base_url: str, anonymous: bool | None = None) -> dict:
+    """批量链接：署名模式每人一个 invite_token，匿名模式一个 share_token。"""
+    from app.services.assessment_service import get_survey, list_participants
+
+    survey = get_survey(survey_key)
+    if not survey:
+        raise ValueError("问卷不存在")
+    props = survey.get("properties", {})
+    is_anonymous = props.get("anonymous") if anonymous is None else anonymous
+
+    if is_anonymous:
+        share = ensure_share_token(survey_key, base_url)
+        return {
+            "anonymous": True,
+            "link": share["link"],
+            "items": [],
+            "total": 0,
+        }
+
+    participants = list_participants(survey_key)
+    items = []
+    for participant in participants:
+        p = participant.get("properties", {})
+        token = p.get("invite_token", "")
+        items.append({
+            "key": participant.get("_key"),
+            "name": p.get("name", ""),
+            "department": p.get("department", ""),
+            "email": p.get("email", ""),
+            "wechat": p.get("wechat", ""),
+            "status": p.get("status", ""),
+            "link": f"{base_url.rstrip('/')}/survey/{token}" if token else "",
+        })
+    return {"anonymous": False, "items": items, "total": len(items),
+            "wechat_text": wechat_text(props, items)}
+
+
+def wechat_text(survey_title: str | dict, items: list[dict]) -> str:
+    """微信只能半自动发：给一段可粘贴的文案 + 每人一条链接。"""
+    title = survey_title.get("title", "") if isinstance(survey_title, dict) else str(survey_title)
+    lines = [f"【{title}】填写邀请", "", "请点击以下链接作答（预计 10 分钟）：", ""]
+    for item in items:
+        lines.append(f"{item['name']}：{item['link']}")
+    return "\n".join(lines)
+
+
+def send_survey_emails(survey_key: str, base_url: str, participant_keys: list[str] | None = None,
+                       subject: str | None = None, body: str | None = None) -> dict:
+    """按人发邮件。返回 {sent: n, skipped: n, failed: [{name, email, error}]}。"""
+    from app.services.assessment_service import (
+        _get_svc, _now_iso, get_survey, list_participants,
+    )
+    from app.services.survey import notifier
+
+    survey = get_survey(survey_key)
+    if not survey:
+        raise ValueError("问卷不存在")
+    props = survey.get("properties", {})
+    if props.get("anonymous"):
+        raise ValueError("匿名问卷没有个人链接，请用共享链接发送")
+
+    send_config = props.get("send_config") or {}
+    subject_tpl = subject or send_config.get("email_subject") or notifier.DEFAULT_SUBJECT
+    body_tpl = body or send_config.get("email_body") or notifier.DEFAULT_BODY
+    sender_name = send_config.get("sender_name", "")
+
+    wanted = set(participant_keys) if participant_keys else None
+    svc = _get_svc()
+    sent = skipped = 0
+    failed: list[dict] = []
+
+    for participant in list_participants(survey_key):
+        p = participant.get("properties", {})
+        pkey = participant.get("_key")
+        if wanted is not None and pkey not in wanted:
+            continue
+        email = (p.get("email") or "").strip()
+        if not email:
+            skipped += 1
+            continue
+
+        context = {
+            "name": p.get("name", ""),
+            "department": p.get("department", ""),
+            "survey_title": props.get("title", ""),
+            "link": f"{base_url.rstrip('/')}/survey/{p.get('invite_token', '')}",
+            "deadline": props.get("deadline") or "以通知为准",
+        }
+        try:
+            notifier.send_email(
+                email,
+                notifier.render(subject_tpl, context),
+                notifier.render(body_tpl, context),
+                sender_name=sender_name,
+            )
+        except Exception as exc:  # noqa: BLE001 - 单封失败要让整批继续
+            failed.append({"name": p.get("name", ""), "email": email, "error": str(exc)})
+            continue
+
+        sent += 1
+        log = list(p.get("send_log") or [])
+        log.append({"channel": "email", "to": email, "at": _now_iso(), "by": "system"})
+        p["send_log"] = log[-20:]
+        p["last_sent_at"] = _now_iso()
+        svc._object_repo.update(pkey, {"properties": p})
+
+    return {"sent": sent, "skipped": skipped, "failed": failed}

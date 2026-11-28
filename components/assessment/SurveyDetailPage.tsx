@@ -1,0 +1,418 @@
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+import {
+  getSurveyDetail, listParticipants, listSurveyResponses,
+  publishSurvey, closeSurvey,
+} from '@/lib/api/assessment-api';
+import type { Survey, SurveyParticipant, SurveyResponse, SurveyStats } from '@/types/assessment';
+import ParticipantManager from './ParticipantManager';
+import ImportWizard from './survey/ImportWizard';
+import QuestionEditor from './survey/QuestionEditor';
+import ScaleEditor from './survey/ScaleEditor';
+import RosterImport from './survey/RosterImport';
+import SendCenter from './survey/SendCenter';
+import SurveyStatsTab from './survey/SurveyStatsTab';
+
+interface Props {
+  surveyId: string;
+  projectId: string;
+  onBack: () => void;
+  onViewReport: (responseKey: string) => void;
+}
+
+type SubTab = 'questions' | 'participants' | 'send' | 'tracking' | 'results' | 'stats';
+
+export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewReport }: Props) {
+  const [survey, setSurvey] = useState<Survey | null>(null);
+  const [stats, setStats] = useState<SurveyStats | null>(null);
+  const [participants, setParticipants] = useState<SurveyParticipant[]>([]);
+  const [responses, setResponses] = useState<SurveyResponse[]>([]);
+  const [activeTab, setActiveTab] = useState<SubTab>('participants');
+  const [reimporting, setReimporting] = useState(false);
+  const [editorSection, setEditorSection] = useState<'questions' | 'scale'>('questions');
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const initialisedRef = useRef(false);
+
+  const refresh = async () => {
+    try {
+      const [detail, pRes, rRes] = await Promise.all([
+        getSurveyDetail(surveyId),
+        listParticipants(surveyId),
+        listSurveyResponses(surveyId),
+      ]);
+      setSurvey(detail.survey);
+      setStats(detail.stats);
+      setParticipants(pRes.items || []);
+      setResponses(rRes.items || []);
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => { setLoading(true); refresh().finally(() => setLoading(false)); }, [surveyId]);
+
+  // 第一次加载时决定默认停在哪个页签：通用问卷刚创建还没题目，直接进导入向导
+  useEffect(() => {
+    if (!survey || initialisedRef.current) return;
+    initialisedRef.current = true;
+    const props = survey.properties;
+    if (props.template === 'custom' && (props.questions?.length ?? 0) === 0) {
+      setActiveTab('questions');
+    }
+  }, [survey]);
+
+  if (loading || !survey) {
+    return (
+      <div className="flex items-center justify-center h-32">
+        <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  const p = survey.properties;
+  const statusMeta: Record<string, { label: string; color: string }> = {
+    draft: { label: '草稿', color: 'text-gray-600 bg-gray-100' },
+    published: { label: '已发布', color: 'text-green-700 bg-green-100' },
+    closed: { label: '已关闭', color: 'text-red-700 bg-red-100' },
+  };
+  const sm = statusMeta[p.status] || statusMeta.draft;
+  const isCustom = p.template === 'custom';
+  const hasQuestions = (p.questions?.length ?? 0) > 0;
+
+  const subTabs: SubTab[] = isCustom
+    ? ['questions', 'participants', 'send', 'tracking', 'results', 'stats']
+    : ['participants', 'tracking', 'results'];
+
+  const tabLabels: Record<SubTab, string> = {
+    questions: '题目与量表',
+    participants: '参与者',
+    send: '发放',
+    tracking: '完成追踪',
+    results: '作答结果',
+    stats: '统计分析',
+  };
+
+  const handleStatus = async (action: 'publish' | 'close') => {
+    setStatusBusy(true);
+    try {
+      if (action === 'publish') await publishSurvey(surveyId);
+      else await closeSurvey(surveyId);
+      await refresh();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '操作失败');
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <button onClick={onBack} className="text-sm text-gray-500 hover:text-gray-700">&larr; 返回</button>
+      </div>
+      <div className="bg-white border border-gray-200 rounded-xl p-5">
+        <div className="flex items-start justify-between gap-3 mb-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-bold text-gray-900">{p.title}</h2>
+            <span className={`text-xs px-2 py-0.5 rounded-full ${sm.color}`}>{sm.label}</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
+              {isCustom ? '导入问卷' : 'OPI 职业个性'}
+            </span>
+            {isCustom && p.anonymous && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">匿名</span>
+            )}
+          </div>
+          <div className="flex gap-2 flex-shrink-0">
+            {p.status === 'draft' && (
+              <button
+                onClick={() => handleStatus('publish')}
+                disabled={statusBusy || (isCustom && !hasQuestions)}
+                title={isCustom && !hasQuestions ? '先导入问卷题目' : undefined}
+                className="px-3 py-1 text-xs text-green-700 bg-green-50 rounded-lg hover:bg-green-100 disabled:opacity-40"
+              >
+                发布
+              </button>
+            )}
+            {p.status === 'published' && (
+              <button
+                onClick={() => handleStatus('close')}
+                disabled={statusBusy}
+                className="px-3 py-1 text-xs text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+              >
+                关闭
+              </button>
+            )}
+          </div>
+        </div>
+        {p.description && <p className="text-sm text-gray-500">{p.description}</p>}
+        {stats && (
+          <div className="flex gap-6 mt-3">
+            <div className="text-center">
+              <div className="text-xl font-bold text-gray-800">{stats.total}</div>
+              <div className="text-xs text-gray-400">总人数</div>
+            </div>
+            <div className="text-center">
+              <div className="text-xl font-bold text-green-600">{stats.completed}</div>
+              <div className="text-xs text-gray-400">已完成</div>
+            </div>
+            <div className="text-center">
+              <div className="text-xl font-bold text-blue-600">{stats.in_progress}</div>
+              <div className="text-xs text-gray-400">进行中</div>
+            </div>
+            <div className="text-center">
+              <div className="text-xl font-bold text-gray-400">{stats.invited}</div>
+              <div className="text-xs text-gray-400">未开始</div>
+            </div>
+            <div className="text-center">
+              <div className="text-xl font-bold text-indigo-700">{(stats.completion_rate * 100).toFixed(0)}%</div>
+              <div className="text-xs text-gray-400">完成率</div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="flex gap-1 bg-gray-100 p-1 rounded-lg overflow-x-auto">
+        {subTabs.map(tab => {
+          return (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`flex-1 px-3 py-1.5 text-sm rounded-md transition-colors whitespace-nowrap ${
+                activeTab === tab ? 'bg-white shadow text-gray-800 font-medium' : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              {tabLabels[tab]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab content */}
+      {activeTab === 'questions' && isCustom && (
+        <div className="space-y-4">
+          {!hasQuestions || reimporting ? (
+            <ImportWizard
+              projectId={projectId || p.project_id}
+              mode={hasQuestions ? 'reimport' : 'create'}
+              surveyKey={hasQuestions ? surveyId : undefined}
+              onDone={async () => { setReimporting(false); await refresh(); }}
+              onCancel={hasQuestions ? () => setReimporting(false) : undefined}
+            />
+          ) : (
+            <>
+              <div className="flex items-center justify-between bg-white border border-gray-200 rounded-xl px-4 py-3">
+                <p className="text-xs text-gray-500">
+                  {p.source_docx ? `来源：${p.source_docx}` : '通用问卷'}
+                  {p.import_warnings?.length ? ` · 导入时 ${p.import_warnings.length} 处待核对` : ''}
+                </p>
+                <button
+                  onClick={() => setReimporting(true)}
+                  className="text-xs text-gray-500 hover:text-gray-800"
+                >
+                  重新导入 Word
+                </button>
+              </div>
+              <div className="bg-white border border-gray-200 rounded-xl p-1">
+                <div className="flex gap-1 bg-gray-100 p-1 rounded-lg mb-3">
+                  {(['questions', 'scale'] as const).map((section) => (
+                    <button
+                      key={section}
+                      onClick={() => setEditorSection(section)}
+                      className={`flex-1 px-3 py-1.5 text-xs rounded-md transition-colors ${
+                        editorSection === section
+                          ? 'bg-white shadow text-gray-800 font-medium'
+                          : 'text-gray-500 hover:text-gray-700'
+                      }`}
+                    >
+                      {section === 'questions' ? '题目' : '量表'}
+                    </button>
+                  ))}
+                </div>
+                <div className="px-3 pb-3">
+                  {editorSection === 'questions' ? (
+                    <QuestionEditor
+                      surveyKey={surveyId}
+                      questions={p.questions || []}
+                      sections={p.sections || []}
+                      onSaved={() => refresh()}
+                    />
+                  ) : p.scoring_model ? (
+                    <ScaleEditor
+                      surveyKey={surveyId}
+                      questions={p.questions || []}
+                      scoringModel={p.scoring_model}
+                      onSaved={() => refresh()}
+                    />
+                  ) : (
+                    <p className="text-xs text-gray-400 py-6 text-center">
+                      还没有量表。先保存题目，再点「按题目重新生成」。
+                    </p>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'participants' && (
+        <div className="space-y-4">
+          {isCustom && !p.anonymous && (
+            <RosterImport surveyKey={surveyId} onImported={refresh} />
+          )}
+          <ParticipantManager
+            surveyId={surveyId}
+            participants={participants}
+            status={p.status}
+            onRefresh={refresh}
+          />
+        </div>
+      )}
+
+      {activeTab === 'send' && isCustom && (
+        <SendCenter
+          surveyKey={surveyId}
+          title={p.title}
+          anonymous={p.anonymous}
+          deadline={p.deadline}
+          participants={participants}
+          onRefresh={refresh}
+        />
+      )}
+
+      {activeTab === 'tracking' && stats && (
+        <TrackingView stats={stats} participants={participants} />
+      )}
+
+      {activeTab === 'results' && (
+        <ResultsView responses={responses} onViewReport={onViewReport} />
+      )}
+
+      {activeTab === 'stats' && isCustom && (
+        <SurveyStatsTab
+          surveyKey={surveyId}
+          scoringModel={p.scoring_model}
+          questions={p.questions}
+        />
+      )}
+    </div>
+  );
+}
+
+
+function TrackingView({ stats, participants }: { stats: SurveyStats; participants: SurveyParticipant[] }) {
+  const byDept = stats.by_department;
+  const deptEntries = Object.entries(byDept);
+
+  // Recent completions
+  const recentCompletions = participants
+    .filter(p => p.properties.status === 'completed' && p.properties.completed_at)
+    .sort((a, b) => b.properties.completed_at!.localeCompare(a.properties.completed_at!))
+    .slice(0, 10);
+
+  return (
+    <div className="space-y-4">
+      {/* Progress bar */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-medium text-gray-700">整体完成率</span>
+          <span className="text-sm font-bold text-indigo-700">{(stats.completion_rate * 100).toFixed(1)}%</span>
+        </div>
+        <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
+          <div className="h-full bg-indigo-500 rounded-full transition-all" style={{ width: `${stats.completion_rate * 100}%` }} />
+        </div>
+      </div>
+
+      {/* By department */}
+      {deptEntries.length > 1 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <h3 className="text-sm font-semibold text-gray-800 mb-3">按部门统计</h3>
+          <div className="space-y-2">
+            {deptEntries.map(([dept, d]) => (
+              <div key={dept} className="flex items-center gap-3">
+                <span className="text-sm text-gray-600 w-24 flex-shrink-0">{dept}</span>
+                <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="h-full bg-green-500 rounded-full" style={{ width: `${d.total > 0 ? (d.completed / d.total) * 100 : 0}%` }} />
+                </div>
+                <span className="text-xs text-gray-500 w-16 text-right">{d.completed}/{d.total}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Recent completions */}
+      {recentCompletions.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <h3 className="text-sm font-semibold text-gray-800 mb-3">最近完成</h3>
+          <div className="space-y-2">
+            {recentCompletions.map(p => (
+              <div key={p._key} className="flex items-center justify-between py-1">
+                <span className="text-sm text-gray-700">{p.properties.name}</span>
+                <span className="text-xs text-gray-400">{new Date(p.properties.completed_at!).toLocaleString('zh-CN')}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function ResultsView({ responses, onViewReport }: { responses: SurveyResponse[]; onViewReport: (key: string) => void }) {
+  const submitted = responses.filter(r => r.properties.status === 'submitted');
+
+  if (submitted.length === 0) {
+    return (
+      <div className="bg-white border border-gray-200 rounded-xl p-8 text-center">
+        <p className="text-sm text-gray-400">暂无已提交的作答</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-gray-100 bg-gray-50">
+            <th className="text-left px-4 py-2 text-gray-500 font-medium">姓名</th>
+            <th className="text-left px-4 py-2 text-gray-500 font-medium">提交时间</th>
+            <th className="text-left px-4 py-2 text-gray-500 font-medium">有效性</th>
+            <th className="text-right px-4 py-2 text-gray-500 font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {submitted.map(r => {
+            const p = r.properties;
+            const isValid = p.consistency?.is_valid !== false;
+            return (
+              <tr key={r._key} className="border-b border-gray-50 hover:bg-gray-50">
+                <td className="px-4 py-2 text-gray-800">{p.participant_name}</td>
+                <td className="px-4 py-2 text-gray-500">
+                  {p.submitted_at ? new Date(p.submitted_at).toLocaleString('zh-CN') : '-'}
+                </td>
+                <td className="px-4 py-2">
+                  <span className={`text-xs px-2 py-0.5 rounded-full ${isValid ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                    {isValid ? '有效' : '无效'}
+                  </span>
+                </td>
+                <td className="px-4 py-2 text-right">
+                  <button
+                    onClick={() => onViewReport(r._key)}
+                    className="text-xs text-blue-600 hover:text-blue-800"
+                  >
+                    查看报告
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -1,0 +1,786 @@
+"""
+人才测评 API
+
+OPI职业个性测评 + STAR行为面谈四四五评估 + PPTX报告生成
+"""
+
+from fastapi import APIRouter, Query, HTTPException
+from typing import Optional
+
+from app.kernel.database import get_db
+from app.services.assessment_service import (
+    load_opi_questions,
+    score_opi,
+    analyze_opi,
+    extract_star,
+    extract_star_for_case,
+    score_four_five,
+    assemble_report_slides,
+    generate_profile_report,
+    generate_competency_report,
+    # Survey management
+    create_survey, get_survey, list_surveys, update_survey,
+    publish_survey, close_survey, delete_survey,
+    add_participants, list_participants, get_participant_by_token,
+    delete_participant,
+    create_or_update_response, submit_response_opi,
+    get_response, list_responses,
+    compute_survey_stats,
+)
+
+router = APIRouter(tags=["人才测评"])
+
+
+# ──────────────────────────────────────────────
+# OPI
+# ──────────────────────────────────────────────
+
+@router.get("/assessment/opi/questions", summary="获取OPI问卷")
+def get_opi_questions():
+    data = load_opi_questions()
+    return {"total": data["total_questions"], "questions": data["questions"]}
+
+
+@router.post("/assessment/opi/submit", summary="提交OPI作答并评分")
+def submit_opi(data: dict):
+    project_id = data.get("project_id")
+    employee_name = data.get("employee_name")
+    responses = data.get("responses", {})
+
+    if not project_id or not employee_name:
+        raise HTTPException(400, "project_id and employee_name required")
+
+    questions_data = load_opi_questions()
+    questions = questions_data["questions"]
+
+    scores = score_opi(responses, questions)
+
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
+
+    db = get_db()
+    svc = ObjectService(db)
+
+    props = {
+        "project_id": project_id,
+        "employee_name": employee_name,
+        "status": "completed",
+        "responses": responses,
+        "dimension_scores": scores["dimension_scores"],
+        "normalized_scores": scores["normalized_scores"],
+        "ts_category_score": scores["ts_category_score"],
+        "fe_category_score": scores["fe_category_score"],
+        "rp_category_score": scores["rp_category_score"],
+        "completed_at": __import__("datetime").datetime.utcnow().isoformat(),
+    }
+
+    obj = svc.create_object(ObjectCreate(model_key="OPI_Profile", properties=props))
+    return {"profile": obj, "scores": scores}
+
+
+@router.post("/assessment/opi/analyze", summary="提交OPI作答：评分+一致性统计+TANH转化")
+def analyze_opi_endpoint(data: dict):
+    project_id = data.get("project_id")
+    employee_name = data.get("employee_name")
+    responses = data.get("responses", {})
+
+    if not project_id or not employee_name:
+        raise HTTPException(400, "project_id and employee_name required")
+
+    questions_data = load_opi_questions()
+    questions = questions_data["questions"]
+
+    result = analyze_opi(responses, questions)
+
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
+
+    db = get_db()
+    svc = ObjectService(db)
+
+    props = {
+        "project_id": project_id,
+        "employee_name": employee_name,
+        "status": "completed",
+        "responses": responses,
+        "dimension_scores": result["dimension_scores"],
+        "positive_scores": result["positive_scores"],
+        "negative_scores": result["negative_scores"],
+        "consistency": result["consistency"],
+        "converted_scores": result["converted_scores"],
+        "normalized_scores": result["converted_scores"],
+        "ts_category_score": result["ts_category"],
+        "fe_category_score": result["fe_category"],
+        "rp_category_score": result["rp_category"],
+        "completed_at": __import__("datetime").datetime.utcnow().isoformat(),
+    }
+
+    obj = svc.create_object(ObjectCreate(model_key="OPI_Profile", properties=props))
+    return {"profile": obj, "analysis": result}
+
+
+@router.get("/assessment/opi/profiles", summary="列出OPI档案")
+def list_opi_profiles(project_id: str = Query(...)):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    profiles = svc.list_objects("OPI_Profile", limit=100)
+    filtered = [p for p in profiles if p.get("properties", {}).get("project_id") == project_id]
+    return {"items": filtered, "total": len(filtered)}
+
+
+@router.post("/assessment/opi/report", summary="生成OPI报告(Profile/能力报告)")
+def generate_opi_report(data: dict):
+    profile_key = data.get("profile_key")
+    report_types = data.get("report_types", ["profile"])
+
+    if not profile_key:
+        raise HTTPException(400, "profile_key required")
+
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    obj = svc.get_object(profile_key)
+    if not obj:
+        raise HTTPException(404, "Profile not found")
+
+    props = obj.get("properties", {})
+    converted = props.get("converted_scores", {})
+    consistency = props.get("consistency", {})
+
+    if not converted:
+        # Fallback: re-compute from raw scores if converted not stored
+        raise HTTPException(400, "Profile has no converted scores. Submit via /opi/analyze first.")
+
+    reports = {}
+    for rt in report_types:
+        if rt == "profile":
+            reports["profile"] = generate_profile_report(converted, consistency)
+        elif rt in ("universal", "sales", "leadership"):
+            reports[rt] = generate_competency_report(converted, rt)
+
+    return {"profile_key": profile_key, "employee_name": props.get("employee_name", ""), "reports": reports}
+
+
+# ──────────────────────────────────────────────
+# STAR
+# ──────────────────────────────────────────────
+
+@router.post("/assessment/star/create", summary="创建STAR评估记录")
+def star_create(data: dict):
+    project_id = data.get("project_id")
+    employee_name = data.get("employee_name", "")
+    if not project_id or not employee_name:
+        raise HTTPException(400, "project_id and employee_name required")
+
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
+
+    db = get_db()
+    svc = ObjectService(db)
+    props = {
+        "project_id": project_id,
+        "employee_name": employee_name,
+        "department": data.get("department", ""),
+        "position": data.get("position", ""),
+        "initial_level": data.get("initial_level", ""),
+        "status": "extracting",
+        "star_cases": [],
+    }
+    obj = svc.create_object(ObjectCreate(model_key="STAR_Assessment", properties=props))
+    return {"assessment": obj}
+
+
+@router.post("/assessment/star/{key}/extract-case", summary="AI提取单个STAR案例")
+async def star_extract_case(key: str, data: dict):
+    transcript_text = data.get("transcript_text", "")
+    if not transcript_text.strip():
+        raise HTTPException(400, "transcript_text required")
+
+    case_result = await extract_star_for_case(transcript_text)
+
+    case_result["title"] = data.get("title", f"案例{len(case_result)}")
+    case_result["transcript_text"] = transcript_text
+    case_result["selected_for_report"] = True
+
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    existing = svc.get_object(key)
+    if not existing:
+        raise HTTPException(404, "Assessment not found")
+
+    props = existing.get("properties", {})
+    cases = props.get("star_cases", [])
+
+    if not case_result.get("title") or case_result["title"] == f"案例{len(case_result)}":
+        case_result["title"] = f"案例{len(cases) + 1}"
+
+    cases.append(case_result)
+    props["star_cases"] = cases
+    props["status"] = "review"
+
+    svc._object_repo.update(key, {"properties": props})
+    updated = svc.get_object(key)
+    return {"assessment": updated, "case": case_result}
+
+
+@router.patch("/assessment/star/{key}/case/{case_id}", summary="修改单个案例")
+def star_update_case(key: str, case_id: str, data: dict):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    existing = svc.get_object(key)
+    if not existing:
+        raise HTTPException(404, "Assessment not found")
+
+    props = existing.get("properties", {})
+    cases = props.get("star_cases", [])
+    found = False
+    for c in cases:
+        if c.get("id") == case_id:
+            if "star_elements" in data:
+                c["star_elements"] = data["star_elements"]
+            if "title" in data:
+                c["title"] = data["title"]
+            if "selected_for_report" in data:
+                c["selected_for_report"] = data["selected_for_report"]
+            found = True
+            break
+    if not found:
+        raise HTTPException(404, "Case not found")
+
+    props["star_cases"] = cases
+    svc._object_repo.update(key, {"properties": props})
+    updated = svc.get_object(key)
+    return {"assessment": updated}
+
+
+@router.delete("/assessment/star/{key}/case/{case_id}", summary="删除单个案例")
+def star_delete_case(key: str, case_id: str):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    existing = svc.get_object(key)
+    if not existing:
+        raise HTTPException(404, "Assessment not found")
+
+    props = existing.get("properties", {})
+    cases = props.get("star_cases", [])
+    props["star_cases"] = [c for c in cases if c.get("id") != case_id]
+
+    svc._object_repo.update(key, {"properties": props})
+    updated = svc.get_object(key)
+    return {"assessment": updated, "deleted_case_id": case_id}
+
+
+# Legacy endpoint kept for backward compatibility
+@router.post("/assessment/star/extract", summary="AI提取STAR要素(旧版)")
+async def star_extract_legacy(data: dict):
+    project_id = data.get("project_id")
+    employee_name = data.get("employee_name", "")
+    transcript_text = data.get("transcript_text", "")
+
+    if not project_id or not transcript_text:
+        raise HTTPException(400, "project_id and transcript_text required")
+
+    star = await extract_star(transcript_text)
+
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
+
+    db = get_db()
+    svc = ObjectService(db)
+    import uuid
+    props = {
+        "project_id": project_id,
+        "employee_name": employee_name,
+        "department": data.get("department", ""),
+        "position": data.get("position", ""),
+        "initial_level": data.get("initial_level", ""),
+        "status": "review",
+        "star_cases": [{
+            "id": str(uuid.uuid4())[:8],
+            "title": "案例1",
+            "transcript_text": transcript_text,
+            "star_elements": star,
+            "selected_for_report": True,
+        }],
+    }
+    obj = svc.create_object(ObjectCreate(model_key="STAR_Assessment", properties=props))
+    return {"assessment": obj}
+
+
+@router.patch("/assessment/star/{key}/review", summary="顾问修改STAR元素")
+def star_review(key: str, data: dict):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+
+    existing = svc.get_object(key)
+    if not existing:
+        raise HTTPException(404, "Assessment not found")
+
+    props = existing.get("properties", {})
+    props["star_elements"] = data.get("star_elements", props.get("star_elements", {}))
+
+    updated = svc.update_object(key, {"properties": props})
+    return {"assessment": updated}
+
+
+@router.post("/assessment/star/{key}/score", summary="AI四四五评分")
+async def star_score(key: str):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+
+    existing = svc.get_object(key)
+    if not existing:
+        raise HTTPException(404, "Assessment not found")
+
+    props = existing.get("properties", {})
+    star_elements = props.get("star_elements", {})
+    employee_name = props.get("employee_name", "")
+    position = props.get("position", "")
+
+    if not star_elements:
+        raise HTTPException(400, "STAR elements not found, run extract first")
+
+    scoring = await score_four_five(star_elements, employee_name, position)
+
+    props.update({
+        "status": "scored",
+        "management_level": scoring.get("management_level", ""),
+        "management_capabilities": scoring.get("management_capabilities", {}),
+        "potential_qualities": scoring.get("potential_qualities", {}),
+        "talent_type": scoring.get("talent_type", ""),
+        "position_match": scoring.get("position_match", ""),
+        "competency_level": scoring.get("competency_level", ""),
+        "evaluation_opinion": scoring.get("evaluation_opinion", ""),
+        "deployment_suggestion": scoring.get("deployment_suggestion", ""),
+        "scored_at": __import__("datetime").datetime.utcnow().isoformat(),
+    })
+
+    updated = svc.update_object(key, {"properties": props})
+    return {"assessment": updated, "scoring": scoring}
+
+
+@router.get("/assessment/star/assessments", summary="列出STAR评估")
+def list_star_assessments(project_id: str = Query(...)):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    items = svc.list_objects("STAR_Assessment", limit=100)
+    filtered = [a for a in items if a.get("properties", {}).get("project_id") == project_id]
+    return {"items": filtered, "total": len(filtered)}
+
+
+# ──────────────────────────────────────────────
+# Session & Report
+# ──────────────────────────────────────────────
+
+@router.post("/assessment/sessions", summary="创建测评会话")
+def create_session(data: dict):
+    from app.services.kernel.object_service import ObjectService
+    from app.models.kernel.meta_model import ObjectCreate
+    db = get_db()
+    svc = ObjectService(db)
+
+    props = {
+        "project_id": data["project_id"],
+        "session_name": data["session_name"],
+        "status": "active",
+        "opi_count": 0,
+        "star_count": 0,
+    }
+    obj = svc.create_object(ObjectCreate(model_key="Assessment_Session", properties=props))
+    return {"session": obj}
+
+
+@router.get("/assessment/sessions", summary="列出测评会话")
+def list_sessions(project_id: str = Query(...)):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    items = svc.list_objects("Assessment_Session", limit=50)
+    filtered = [s for s in items if s.get("properties", {}).get("project_id") == project_id]
+    return {"items": filtered, "total": len(filtered)}
+
+
+@router.get("/assessment/team-summary", summary="团队汇总统计")
+def team_summary(project_id: str = Query(...), session_id: Optional[str] = None):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+
+    star_items = svc.list_objects("STAR_Assessment", limit=200)
+    star_filtered = [a for a in star_items if a.get("properties", {}).get("project_id") == project_id]
+
+    opi_items = svc.list_objects("OPI_Profile", limit=200)
+    opi_filtered = [p for p in opi_items if p.get("properties", {}).get("project_id") == project_id]
+
+    talent_dist = {}
+    level_dist = {}
+    for a in star_filtered:
+        p = a.get("properties", {})
+        if p.get("talent_type"):
+            talent_dist[p["talent_type"]] = talent_dist.get(p["talent_type"], 0) + 1
+        if p.get("management_level"):
+            level_dist[p["management_level"]] = level_dist.get(p["management_level"], 0) + 1
+
+    return {
+        "star_count": len(star_filtered),
+        "opi_count": len(opi_filtered),
+        "talent_distribution": talent_dist,
+        "level_distribution": level_dist,
+    }
+
+
+@router.post("/assessment/reports/generate", summary="生成PPTX报告")
+async def generate_report(data: dict):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    from app.models.kernel.meta_model import ObjectCreate
+
+    project_id = data.get("project_id")
+    session_id = data.get("session_id")
+    client_name = data.get("client_name", "")
+
+    star_items = svc.list_objects("STAR_Assessment", limit=200)
+    star_filtered = [a for a in star_items if a.get("properties", {}).get("project_id") == project_id]
+
+    opi_items = svc.list_objects("OPI_Profile", limit=200)
+    opi_filtered = [p for p in opi_items if p.get("properties", {}).get("project_id") == project_id]
+
+    session_obj = svc.get_object(session_id) if session_id else None
+    session_name = session_obj.get("properties", {}).get("session_name", "") if session_obj else ""
+
+    slides = assemble_report_slides(session_name, client_name, star_filtered, opi_filtered)
+
+    try:
+        from services.pptx_renderer_v2 import create_presentation_v2
+        pptx_path = create_presentation_v2(
+            slides=slides,
+            report_id=f"assessment_{project_id}_{session_id or 'all'}",
+            client_name=client_name,
+            theme_id="blue_professional",
+        )
+    except Exception as e:
+        raise HTTPException(500, f"PPTX generation failed: {e}")
+
+    report_props = {
+        "project_id": project_id,
+        "session_id": session_id or "",
+        "report_type": data.get("report_type", "full"),
+        "client_name": client_name,
+        "pptx_path": pptx_path,
+        "status": "completed",
+    }
+    report_obj = svc.create_object(ObjectCreate(model_key="Assessment_Report", properties=report_props))
+
+    return {"report": report_obj, "slide_count": len(slides), "pptx_path": pptx_path}
+
+
+@router.get("/assessment/reports/{key}/status", summary="查询报告状态")
+def report_status(key: str):
+    from app.services.kernel.object_service import ObjectService
+    db = get_db()
+    svc = ObjectService(db)
+    obj = svc.get_object(key)
+    if not obj:
+        raise HTTPException(404, "Report not found")
+    return {"status": obj.get("properties", {}).get("status"), "pptx_path": obj.get("properties", {}).get("pptx_path")}
+
+
+# ──────────────────────────────────────────────
+# 问卷管理 Survey Management
+# ──────────────────────────────────────────────
+
+@router.post("/assessment/surveys", summary="创建问卷")
+def api_create_survey(data: dict):
+    project_id = data.get("project_id")
+    title = data.get("title")
+    template = data.get("template", "opi")
+    if not project_id or not title:
+        raise HTTPException(400, "project_id and title required")
+    try:
+        obj = create_survey(
+            project_id=project_id,
+            title=title,
+            template=template,
+            description=data.get("description", ""),
+            anonymous=data.get("anonymous", False),
+            deadline=data.get("deadline"),
+        )
+        return {"survey": obj}
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/assessment/surveys", summary="问卷列表")
+def api_list_surveys(project_id: str = Query(...)):
+    items = list_surveys(project_id)
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/assessment/surveys/{key}", summary="问卷详情")
+def api_get_survey(key: str):
+    obj = get_survey(key)
+    if not obj:
+        raise HTTPException(404, "Survey not found")
+    stats = compute_survey_stats(key)
+    return {"survey": obj, "stats": stats}
+
+
+@router.patch("/assessment/surveys/{key}", summary="更新问卷")
+def api_update_survey(key: str, data: dict):
+    try:
+        obj = update_survey(key, data)
+        return {"survey": obj}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.delete("/assessment/surveys/{key}", summary="删除问卷")
+def api_delete_survey(key: str):
+    try:
+        ok = delete_survey(key)
+        if not ok:
+            raise HTTPException(404, "Survey not found")
+        return {"deleted": True}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/assessment/surveys/{key}/publish", summary="发布问卷")
+def api_publish_survey(key: str):
+    try:
+        obj = publish_survey(key)
+        return {"survey": obj}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/assessment/surveys/{key}/close", summary="关闭问卷")
+def api_close_survey(key: str):
+    try:
+        obj = close_survey(key)
+        return {"survey": obj}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+# ──────────────────────────────────────────────
+# 参与者 Participant
+# ──────────────────────────────────────────────
+
+@router.post("/assessment/surveys/{key}/participants", summary="添加参与者")
+def api_add_participants(key: str, data: dict):
+    survey = get_survey(key)
+    if not survey:
+        raise HTTPException(404, "Survey not found")
+
+    names = data.get("names", [])
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split("\n") if n.strip()]
+    department = data.get("department", "")
+    project_id = survey["properties"]["project_id"]
+
+    participants = add_participants(key, project_id, names, department)
+    return {"participants": participants, "added": len(participants)}
+
+
+@router.get("/assessment/surveys/{key}/participants", summary="参与者列表")
+def api_list_participants(key: str):
+    items = list_participants(key)
+    return {"items": items, "total": len(items)}
+
+
+@router.delete("/assessment/surveys/{key}/participants/{pkey}", summary="删除参与者")
+def api_delete_participant(key: str, pkey: str):
+    ok = delete_participant(pkey)
+    if not ok:
+        raise HTTPException(404, "Participant not found")
+    return {"deleted": True}
+
+
+# ──────────────────────────────────────────────
+# 公开作答 Public Response
+# ──────────────────────────────────────────────
+
+@router.get("/assessment/surveys/public/{invite_token}", summary="公开获取问卷")
+def api_public_get_survey(invite_token: str):
+    participant = get_participant_by_token(invite_token)
+    if not participant:
+        raise HTTPException(404, "Invalid invite link")
+
+    survey_key = participant["properties"]["survey_id"]
+    survey = get_survey(survey_key)
+    if not survey:
+        raise HTTPException(404, "Survey not found")
+
+    survey_props = survey["properties"]
+    if survey_props["status"] == "closed":
+        raise HTTPException(410, "Survey is closed")
+
+    # Load questions based on template
+    questions = []
+    sections = survey_props.get("sections") or []
+    collect_identity = survey_props.get("collect_identity") or []
+    if survey_props["template"] == "opi":
+        questions_data = load_opi_questions()
+        questions = questions_data["questions"]
+    else:
+        questions = survey_props.get("questions") or []
+
+    # Check for existing draft response
+    p_key = participant["_key"]
+    from app.services.assessment_service import _get_svc
+    svc = _get_svc()
+    from app.services.assessment_service import _find_response
+    existing = _find_response(svc, survey_key, p_key)
+
+    return {
+        "survey": {
+            "title": survey_props["title"],
+            "description": survey_props.get("description", ""),
+            "template": survey_props["template"],
+            "anonymous": bool(survey_props.get("anonymous")),
+            "deadline": survey_props.get("deadline"),
+        },
+        "participant": {
+            "name": participant["properties"]["name"],
+            "key": participant["_key"],
+            "status": participant["properties"]["status"],
+        },
+        "sections": sections,
+        "collect_identity": collect_identity,
+        "questions": questions,
+        "total_questions": len(questions),
+        "draft_answers": existing.get("properties", {}).get("answers") if existing else None,
+    }
+
+
+@router.post("/assessment/surveys/public/{invite_token}/save", summary="保存作答进度")
+def api_public_save(invite_token: str, data: dict):
+    participant = get_participant_by_token(invite_token)
+    if not participant:
+        raise HTTPException(404, "Invalid invite link")
+
+    survey_key = participant["properties"]["survey_id"]
+    survey = get_survey(survey_key)
+    if not survey or survey["properties"]["status"] == "closed":
+        raise HTTPException(410, "Survey not available")
+
+    p_key = participant["_key"]
+    p_name = participant["properties"]["name"]
+    project_id = survey["properties"]["project_id"]
+    template = survey["properties"]["template"]
+    answers = data.get("answers", {})
+
+    response = create_or_update_response(
+        survey_key=survey_key,
+        project_id=project_id,
+        participant_key=p_key,
+        participant_name=p_name,
+        template=template,
+        answers=answers,
+        status="in_progress",
+    )
+
+    # Update participant to in_progress
+    from app.services.assessment_service import _get_svc
+    svc = _get_svc()
+    p_props = participant.get("properties", {})
+    if p_props.get("status") == "invited":
+        p_props["status"] = "in_progress"
+        svc._object_repo.update(p_key, {"properties": p_props})
+
+    return {"saved": True, "response_key": response["_key"]}
+
+
+@router.post("/assessment/surveys/public/{invite_token}/submit", summary="提交作答")
+def api_public_submit(invite_token: str, data: dict):
+    participant = get_participant_by_token(invite_token)
+    if not participant:
+        raise HTTPException(404, "Invalid invite link")
+
+    survey_key = participant["properties"]["survey_id"]
+    survey = get_survey(survey_key)
+    if not survey or survey["properties"]["status"] == "closed":
+        raise HTTPException(410, "Survey not available")
+
+    p_key = participant["_key"]
+    p_name = participant["properties"]["name"]
+    project_id = survey["properties"]["project_id"]
+    template = survey["properties"]["template"]
+    answers = data.get("answers", {})
+
+    if template == "opi":
+        result = submit_response_opi(
+            survey_key=survey_key,
+            project_id=project_id,
+            participant_key=p_key,
+            participant_name=p_name,
+            answers=answers,
+        )
+        return {"submitted": True, "response": result["response"], "analysis": result["analysis"]}
+
+    from app.services.survey import ops
+    from app.services.survey.question_types import fingerprint
+
+    survey_props = survey["properties"]
+    questions = survey_props.get("questions") or []
+    grade = ops.grade_submission(
+        questions, survey_props.get("sections"), survey_props.get("scoring_model"),
+        answers,
+    )
+    if grade["errors"]:
+        raise HTTPException(422, "；".join(grade["errors"][:10]))
+
+    response = create_or_update_response(
+        survey_key=survey_key,
+        project_id=project_id,
+        participant_key=p_key,
+        participant_name=p_name,
+        template=template,
+        answers=answers,
+        status="submitted",
+        extra_props={
+            "scoring_result": grade["scoring_result"],
+            "answered_count": grade["answered_count"],
+            "total_count": grade["total_count"],
+            "survey_version": fingerprint(questions),
+        },
+    )
+
+    from app.services.assessment_service import _get_svc, _update_participant_status
+    _update_participant_status(_get_svc(), p_key, response["_key"])
+    return {"submitted": True, "response": response}
+
+
+# ──────────────────────────────────────────────
+# 结果 Results
+# ──────────────────────────────────────────────
+
+@router.get("/assessment/surveys/{key}/stats", summary="完成率统计")
+def api_survey_stats(key: str):
+    survey = get_survey(key)
+    if not survey:
+        raise HTTPException(404, "Survey not found")
+    return compute_survey_stats(key)
+
+
+@router.get("/assessment/surveys/{key}/responses", summary="作答列表")
+def api_list_responses(key: str):
+    items = list_responses(key)
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/assessment/surveys/{key}/responses/{rkey}", summary="单份作答详情")
+def api_get_response(key: str, rkey: str):
+    obj = get_response(rkey)
+    if not obj:
+        raise HTTPException(404, "Response not found")
+    return {"response": obj}

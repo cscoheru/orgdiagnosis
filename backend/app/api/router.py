@@ -18,6 +18,8 @@ from app.api.v1.deliverables import router as deliverables_router
 from app.api.v2.workflow import router as workflow_router
 from app.api.v1.workshop import router as workshop_router
 from app.api.v1.performance import router as performance_router
+from app.api.v1.assessment import router as assessment_router
+from app.api.v1.survey_tools import router as survey_tools_router
 from app.agent.api import router as agent_router
 
 api_router = APIRouter()
@@ -60,6 +62,12 @@ api_router.include_router(workshop_router, prefix="/v1")
 
 # 绩效管理 API
 api_router.include_router(performance_router, prefix="/v1/performance")
+
+# 人才测评 API
+api_router.include_router(assessment_router, prefix="/v1")
+
+# 问卷工具 API（导入/名单/链接/导出/发送/统计）
+api_router.include_router(survey_tools_router, prefix="/v1")
 
 # AI 顾问 Agent API (Consulting OS 2.0)
 api_router.include_router(agent_router, prefix="/v1")
