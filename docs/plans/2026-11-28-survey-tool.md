@@ -398,9 +398,25 @@ Word 底稿里的 `A1`/`A2`/`F9a` 是作者分类用的。原实现在填写页*
 
 **验证**：后端问卷相关 `pytest -k survey` **103 passed**（删除类 +10：草稿/已发布/已关闭零作答可删、已提交与进行中作答拒删、非问卷 key 拒删、删问卷只删本问卷名单；`numbering` +3：`update_survey` 与 `apply_docx_import` 各挡非法值、导入持久化且题目 id 不变）；`tsc` 源码 0 报错（14 条全在 `tests/unit/` 历史文件）；`eslint` 对改动组件 0 error（`lib/api/assessment-api.ts` 的 6 条 `any` 是既有问题，不在本次改动行）。
 
+### 线上验收（生产环境，2026-11-28）
+
+部署 `b4d2d21` 后在 `https://org-diagnosis.3strategy.cc` 用探针问卷实测（项目 `probe-verify`，验收后全部删除，未留残留）：
+
+| 用例 | 结果 |
+|------|------|
+| 导入 `numbering=original` → 详情返回 `original`，题目 id 仍为 `A1/A2` | 通过 |
+| PATCH 切 `sequential` → 详情与公共作答页同时返回 `sequential`，id 不变 | 通过 |
+| PATCH 非法枚举 `bogus` | 400「题号显示方式只能是 sequential 或 original，收到 'bogus'」 |
+| 匿名共享链接 `/public/a/{share_token}` 带出 `numbering` | 通过（修复前该字段会被白名单丢弃） |
+| 署名邀请链接 `/public/{invite_token}` 随 PATCH 在 `original ↔ sequential` 间切换 | 通过（P2 白名单漏字段的线上回归） |
+| 已发布 + 零作答 + 2 名参与者：DELETE | 200 `{"deleted":true}`；问卷变 404，名单归零，项目下无残留 |
+| 有作答拒删 | **未做线上测试**：会在生产留下不可删的测试作答。由 `test_survey_hardening.py` 的「已提交与进行中作答拒删」覆盖 |
+
+探针记录：`25337`（匿名链接口径）、`26858`（署名链接口径），均已删除，`probe-verify` 项目 total=0。
+
 ### 验证口径
 
-- 后端：5 个测试文件共 **93 passed**（0.73s）——原 52 + `test_survey_hardening.py` 41 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、纯文本链接清单、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单、题组抬头不计入必答与完成度、真正缺选项的题仍被发布门禁拦下、`A1`/`A10` 不被前缀规则误判、`template` 改不动门禁、畸形 sections 不 500）。全部 DB-free，用 FakeSvc 替身。
+- 后端：5 个测试文件共 **103 passed**——原 52 + `test_survey_hardening.py` 51 条（分页跨 500、submitted 防降级、发布/关闭状态机、CSV/XLSX 公式中和、纯文本链接清单、单选反向计分、矩阵完成度、ZIP 解压与条目上限、原始行数上限、`.xls` 拒绝、公共路径鉴权白名单、题组抬头不计入必答与完成度、真正缺选项的题仍被发布门禁拦下、`A1`/`A10` 不被前缀规则误判、`template` 改不动门禁、畸形 sections 不 500、删除判据、`numbering` 校验）。全部 DB-free，用 FakeSvc 替身。
 - 真实客户 DOCX：解析出 41 条（40 题 + 1 个抬头）/ 8 节 / 置信度 1.0 / 2 处人工确认项。
 - 前端类型：`npx tsc --noEmit` 共 14 条报错，**全部落在 `tests/unit/` 历史测试文件**（本次未改动，`git diff -- tests/unit` 为空）；问卷/测评相关源码 **0 报错**。
 - 前端 lint：对本轮 6 个改动文件跑 `npx eslint`，**0 error / 0 warning**（`refresh` 包 `useCallback([surveyId])` 修掉 exhaustive-deps）。
