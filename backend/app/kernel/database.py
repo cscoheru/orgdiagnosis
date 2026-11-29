@@ -29,9 +29,12 @@ if kernel_settings.is_demo_mode:
         """关闭连接 (demo 模式无需操作)"""
         pass
 else:
+    import os
+
     from arango import ArangoClient
     from arango.database import StandardDatabase as _StdDB
     from arango.exceptions import DatabaseCreateError, CollectionCreateError
+    from arango.http import DefaultHTTPClient
 
     class ArangoDBManager:
         """ArangoDB 连接管理器"""
@@ -45,7 +48,18 @@ else:
         @classmethod
         def get_client(cls) -> ArangoClient:
             if cls._client is None:
-                cls._client = ArangoClient(hosts=kernel_settings.arango_url)
+                # 默认连接池只有 10 条；提交接口走线程池后并发线程远大于 10，
+                # 不扩容会让线程排队在连接池上，表现为单请求从 30ms 涨到 1s+。
+                pool_size = int(os.getenv("ARANGO_POOL_SIZE", "50"))
+                cls._client = ArangoClient(
+                    hosts=kernel_settings.arango_url,
+                    http_client=DefaultHTTPClient(
+                        request_timeout=float(os.getenv("ARANGO_REQUEST_TIMEOUT", "60")),
+                        pool_connections=pool_size,
+                        pool_maxsize=pool_size,
+                        pool_timeout=float(os.getenv("ARANGO_POOL_TIMEOUT", "30")),
+                    ),
+                )
             return cls._client
 
         @classmethod
@@ -99,6 +113,11 @@ else:
                     objects.add_persistent_index(fields=fields, in_background=True)
                 except Exception:
                     pass
+            meta_models = db.collection("sys_meta_models")
+            try:
+                meta_models.add_persistent_index(fields=["model_key"], in_background=True)
+            except Exception:
+                pass
 
         @classmethod
         def close(cls) -> None:
