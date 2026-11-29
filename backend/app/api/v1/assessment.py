@@ -21,7 +21,7 @@ from app.services.assessment_service import (
     # Survey management
     create_survey, get_survey, list_surveys, update_survey,
     clone_survey,
-    publish_survey, close_survey, delete_survey,
+    publish_survey, close_survey, reopen_survey, delete_survey,
     add_participants, list_participants, get_participant_by_token,
     get_participant,
     delete_participant,
@@ -590,6 +590,16 @@ def api_publish_survey(key: str):
 def api_close_survey(key: str):
     try:
         obj = close_survey(key)
+        return {"survey": obj}
+    except ValueError as e:
+        code = 404 if "not found" in str(e) else 409
+        raise HTTPException(code, str(e)) from e
+
+
+@router.post("/assessment/surveys/{key}/reopen", summary="重新打开已关闭的问卷")
+def api_reopen_survey(key: str):
+    try:
+        obj = reopen_survey(key)
         return {"survey": obj}
     except ValueError as e:
         code = 404 if "not found" in str(e) else 409

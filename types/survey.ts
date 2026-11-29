@@ -164,6 +164,8 @@ export interface RosterRow {
   email?: string;
   wechat?: string;
   employee_id?: string;
+  /** 名单里未识别的列，按原始表头存成键值 */
+  extra?: Record<string, string>;
 }
 
 export interface RosterPreview {
@@ -176,6 +178,7 @@ export interface RosterPreview {
   warnings?: string[];
   sheet_name?: string;
   sheets?: string[];
+  extra_fields?: string[];
 }
 
 export interface RosterImportResult {

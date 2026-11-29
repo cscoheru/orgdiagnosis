@@ -74,7 +74,24 @@ def _header_mapping(row: list[Any]) -> dict[int, str]:
 def _read_sheets(data: bytes, filename: str) -> dict[str, list[list[Any]]]:
     lower = (filename or "").lower()
     if lower.endswith(".xls"):
-        raise ValueError("旧版 .xls 暂不支持，请在 Excel 中另存为 .xlsx 后重试")
+        import xlrd
+
+        try:
+            book = xlrd.open_workbook(file_contents=data)
+        except Exception as exc:
+            raise ValueError("无法解析该 .xls 文件，请在 Excel 中另存为 .xlsx 后重试") from exc
+        sheets: dict[str, list[list[Any]]] = {}
+        for sheet in book.sheets():
+            if sheet.nrows > MAX_RAW_ROWS:
+                raise ValueError(f"名单超过 {MAX_RAW_ROWS} 行，请分批导入")
+            rows = [[sheet.cell_value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
+            for rlo, rhi, clo, chi in sheet.merged_cells:
+                value = sheet.cell_value(rlo, clo)
+                for r in range(rlo, min(rhi, len(rows))):
+                    for c in range(clo, min(chi, len(rows[r]))):
+                        rows[r][c] = value
+            sheets[sheet.name] = rows
+        return sheets
     if lower.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
 
@@ -192,7 +209,7 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
         mapping = _header_mapping(row)
         if len(mapping) >= 2:
             header_found = True
-            current = {"map": mapping, "rows": []}
+            current = {"map": mapping, "rows": [], "header": row}
             blocks.append(current)
             for col, field in mapping.items():
                 columns.setdefault(field, _col_letter(col))
@@ -204,6 +221,7 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
     errors: list[dict] = []
     seen: dict[tuple[str, str], list[int]] = {}
     warnings: list[str] = []
+    extra_fields: list[str] = []
 
     if not header_found:
         fallback = _detect_headerless_columns(rows)
@@ -213,8 +231,9 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
                 fallback[name_idx] = "name"
         if not fallback:
             fallback = {0: "name", 1: "department"}
-        blocks = [{"map": fallback, "rows": [(i + 1, r) for i, r in enumerate(rows)
-                                             if any(str(c or "").strip() for c in r)]}]
+        blocks = [{"map": fallback, "header": None,
+                   "rows": [(i + 1, r) for i, r in enumerate(rows)
+                            if any(str(c or "").strip() for c in r)]}]
         columns = {field: _col_letter(idx) for idx, field in fallback.items()}
         warnings.append("未识别到明确表头，已按内容猜列，请在预览里核对")
 
@@ -227,6 +246,28 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
                 mapping[name_idx] = "name"
                 columns.setdefault("name", _col_letter(name_idx))
         has_name_column = "name" in mapping.values()
+
+        header = block.get("header")
+        extra_cols: dict[int, str] = {}
+        used_labels: set[str] = set()
+        width = max([len(r) for _, r in block_rows] + ([len(header)] if header else [0]))
+        for col in range(width):
+            if col in mapping:
+                continue
+            label = ""
+            if header is not None and col < len(header) and header[col] is not None:
+                label = str(header[col]).strip()
+            if not label:
+                label = f"列{_col_letter(col)}"
+            unique = label
+            suffix = 2
+            while unique in used_labels:
+                unique = f"{label}{suffix}"
+                suffix += 1
+            used_labels.add(unique)
+            extra_cols[col] = unique
+            if unique not in extra_fields:
+                extra_fields.append(unique)
 
         for row_no, row in block_rows:
             record: dict[str, Any] = {"row_no": row_no}
@@ -246,6 +287,13 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
 
             for field in RECORD_FIELDS:
                 record.setdefault(field, "")
+            extra: dict[str, str] = {}
+            for col, label in extra_cols.items():
+                value = row[col] if col < len(row) else None
+                text = str(value).strip() if value is not None else ""
+                if text:
+                    extra[label] = text
+            record["extra"] = extra
             if record["email"] and not _looks_like_email(record["email"]):
                 errors.append({"row_no": row_no, "reason": f"邮箱格式异常：{record['email']}"})
                 record["email"] = ""
@@ -264,6 +312,8 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
         for (name, dept), row_numbers in seen.items()
         if len(row_numbers) > 1
     ]
+    used_extra = {key for row in parsed for key in (row.get("extra") or {})}
+    extra_fields = [field for field in extra_fields if field in used_extra]
 
     return {
         "rows": parsed,
@@ -273,6 +323,7 @@ def _parse_rows(rows: list[list[Any]]) -> dict:
         "header_found": header_found,
         "detected": columns,
         "warnings": warnings,
+        "extra_fields": extra_fields,
     }
 
 

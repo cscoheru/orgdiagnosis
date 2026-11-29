@@ -267,6 +267,12 @@ def api_confirm_roster(key: str, data: dict):
         if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             errors.append({"row_no": row_no, "reason": f"邮箱格式异常：{email}"})
             email = ""
+        raw_extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+        extra: dict[str, str] = {}
+        for key, value in list(raw_extra.items())[:50]:
+            if value in (None, "") or isinstance(value, (dict, list)):
+                continue
+            extra[str(key)[:50]] = str(value)[:200]
         cleaned.append({
             "name": name[:100],
             "department": str(row.get("department") or "").strip()[:100],
@@ -277,6 +283,7 @@ def api_confirm_roster(key: str, data: dict):
             "email": email[:200],
             "wechat": str(row.get("wechat") or "").strip()[:100],
             "employee_id": str(row.get("employee_id") or "").strip()[:100],
+            "extra": extra,
         })
 
     items = add_participant_rows(key, project_id, cleaned)

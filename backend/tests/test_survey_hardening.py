@@ -22,6 +22,7 @@ from app.services.assessment_service import (  # noqa: E402
     get_participant_by_token,
     list_participants,
     publish_survey,
+    reopen_survey,
     update_survey,
 )
 from app.middleware.auth import is_public_path  # noqa: E402
@@ -321,8 +322,8 @@ def test_non_zip_content_passes_through():
     ensure_archive_within_limit(b"plain csv content")
 
 
-def test_roster_rejects_legacy_xls():
-    with pytest.raises(ValueError, match=".xls"):
+def test_roster_rejects_malformed_xls():
+    with pytest.raises(ValueError, match="xls"):
         parse_roster(b"\xd0\xcf\x11\xe0", "roster.xls")
 
 
@@ -732,3 +733,14 @@ def test_participant_meta_declares_level():
     participant = next(m for m in META_MODELS if m["model_key"] == "Assessment_Participant")
     fields = {f["field_name"] for f in participant["fields"]}
     assert "level" in fields
+
+
+def test_reopen_closed_survey(install):
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", status="closed", closed_at="2026-11-01"),
+    ]))
+    obj = reopen_survey("s1")
+    props = fake.store["s1"]["properties"]
+    assert props["status"] == "published"
+    assert "closed_at" not in props
+    assert obj is not None

@@ -62,7 +62,7 @@ def build_tracking_rows(
         completion = round(answered / total, 3) if total else ""
 
         token = props.get("invite_token", "")
-        rows.append({
+        row = {
             "index": idx,
             "name": props.get("name", ""),
             "department": props.get("department", ""),
@@ -80,7 +80,11 @@ def build_tracking_rows(
             "sent_at": props.get("last_sent_at", ""),
             "started_at": rprops.get("started_at", ""),
             "submitted_at": rprops.get("submitted_at", ""),
-        })
+        }
+        # 名单里未识别的列作为动态列一起导出
+        for key, value in (props.get("extra") or {}).items():
+            row[f"extra:{key}"] = value
+        rows.append(row)
     return rows
 
 

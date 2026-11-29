@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   getSurveyDetail, listParticipants, listSurveyResponses, getSurveyResponse,
-  publishSurvey, closeSurvey,
+  publishSurvey, closeSurvey, reopenSurvey,
 } from '@/lib/api/assessment-api';
 import type { Survey, SurveyParticipant, SurveyResponse, SurveyStats } from '@/types/assessment';
 import ParticipantManager from './ParticipantManager';
@@ -147,12 +147,13 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
     stats: '统计分析',
   };
 
-  const handleStatus = async (action: 'publish' | 'close') => {
+  const handleStatus = async (action: 'publish' | 'close' | 'reopen') => {
     setStatusBusy(true);
     setActionError(null);
     try {
       if (action === 'publish') await publishSurvey(surveyId);
-      else await closeSurvey(surveyId);
+      else if (action === 'close') await closeSurvey(surveyId);
+      else await reopenSurvey(surveyId);
       await refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : '操作失败');
@@ -209,6 +210,16 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
                 className="px-3 py-1 text-xs text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
               >
                 关闭
+              </button>
+            )}
+            {p.status === 'closed' && (
+              <button
+                onClick={() => handleStatus('reopen')}
+                disabled={statusBusy}
+                title="重新打开后可以继续收集作答；已收作答保留"
+                className="px-3 py-1 text-xs text-green-700 bg-green-50 rounded-lg hover:bg-green-100 disabled:opacity-50"
+              >
+                重新打开
               </button>
             )}
           </div>

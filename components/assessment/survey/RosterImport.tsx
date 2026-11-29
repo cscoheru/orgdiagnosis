@@ -33,6 +33,8 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
   const [rows, setRows] = useState<RosterRow[]>([]);
   const [result, setResult] = useState<RosterImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [extraFields, setExtraFields] = useState<string[]>([]);
+  const [newField, setNewField] = useState('');
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -43,6 +45,7 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
     try {
       const data = await previewRoster(surveyKey, file);
       setPreview(data);
+      setExtraFields(data.extra_fields || []);
       setRows(data.rows && data.rows.length > 0 ? data.rows : [emptyRow()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : '解析失败');
@@ -54,6 +57,28 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
 
   const updateCell = (index: number, field: keyof RosterRow, value: string) => {
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  };
+
+  const updateExtra = (index: number, field: string, value: string) => {
+    setRows((prev) => prev.map((row, i) => (
+      i === index ? { ...row, extra: { ...(row.extra || {}), [field]: value } } : row
+    )));
+  };
+
+  const deleteExtraField = (field: string) => {
+    setExtraFields((prev) => prev.filter((item) => item !== field));
+    setRows((prev) => prev.map((row) => {
+      const extra = { ...(row.extra || {}) };
+      delete extra[field];
+      return { ...row, extra };
+    }));
+  };
+
+  const addExtraField = () => {
+    const name = newField.trim();
+    if (!name || extraFields.includes(name)) return;
+    setExtraFields((prev) => [...prev, name]);
+    setNewField('');
   };
 
   const handleConfirm = async () => {
@@ -75,6 +100,8 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
     setRows([]);
     setResult(null);
     setError(null);
+    setExtraFields([]);
+    setNewField('');
   };
 
   const downloadTemplate = () => {
@@ -94,8 +121,8 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
         <div>
           <h4 className="text-sm font-semibold text-gray-900">批量导入名单</h4>
           <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-            支持 .xlsx / .csv（旧版 .xls 请先另存为 .xlsx）。有表头会自动识别「姓名/员工姓名」「部门/片区/机构」「层级/职级/岗位」等常见叫法；
-            没有表头会按内容猜列。<span className="text-gray-700">导入前可以在预览表里逐行修改。</span>
+            支持 .xlsx / .xls / .csv。表头、多块表、合并单元格都会自动识别；认不出的列会原样保留为字段，
+            可以在预览里改名、增删字段和行。姓名必填。
           </p>
         </div>
         <button onClick={downloadTemplate} className="text-xs text-gray-500 hover:text-gray-800 whitespace-nowrap">
@@ -108,7 +135,7 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
           <input
             ref={fileRef}
             type="file"
-            accept=".xlsx,.csv"
+            accept=".xlsx,.xls,.csv"
             className="hidden"
             onChange={(e) => handleFile(e.target.files?.[0])}
           />
@@ -161,6 +188,20 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
                       {field.label}
                     </th>
                   ))}
+                  {extraFields.map((field) => (
+                    <th key={field} className="text-left px-2 py-2 text-gray-500 font-medium whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1">
+                        {field}
+                        <button
+                          onClick={() => deleteExtraField(field)}
+                          className="text-gray-400 hover:text-red-600"
+                          aria-label={`删除字段 ${field}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </th>
+                  ))}
                   <th className="w-12 px-2 py-2" />
                 </tr>
               </thead>
@@ -174,6 +215,15 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
                           onChange={(e) => updateCell(index, field.key, e.target.value)}
                           className="w-full text-xs border border-transparent hover:border-gray-200 focus:border-gray-400 rounded px-1.5 py-1 focus:outline-none"
                           placeholder={field.key === 'name' ? '必填' : ''}
+                        />
+                      </td>
+                    ))}
+                    {extraFields.map((field) => (
+                      <td key={field} className="px-1 py-1">
+                        <input
+                          value={row.extra?.[field] ?? ''}
+                          onChange={(e) => updateExtra(index, field, e.target.value)}
+                          className="w-full text-xs border border-transparent hover:border-gray-200 focus:border-gray-400 rounded px-1.5 py-1 focus:outline-none"
                         />
                       </td>
                     ))}
@@ -199,6 +249,21 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
             >
               + 添加一行
             </button>
+            <div className="flex items-center gap-1">
+              <input
+                value={newField}
+                onChange={(e) => setNewField(e.target.value)}
+                placeholder="新字段名"
+                className="w-28 text-xs border border-gray-200 rounded-lg px-2 py-1.5"
+              />
+              <button
+                onClick={addExtraField}
+                disabled={!newField.trim()}
+                className="text-xs px-3 py-1.5 border border-gray-200 rounded-lg hover:border-gray-400 disabled:opacity-40"
+              >
+                + 添加字段
+              </button>
+            </div>
             <span className="text-xs text-gray-400">确认后才会生成个人链接</span>
             <button
               onClick={handleConfirm}

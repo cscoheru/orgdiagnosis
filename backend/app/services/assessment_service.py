@@ -714,6 +714,24 @@ def close_survey(key: str) -> dict:
     return svc.get_object(key)
 
 
+def reopen_survey(key: str) -> dict:
+    """关闭后重新打开：恢复为 published，可以继续接收作答。
+
+    已收作答保留；重新打开后新提交按当前题目版本计算。
+    """
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        raise ValueError(f"Survey {key} not found")
+    props = existing.get("properties", {})
+    if props.get("status") != "closed":
+        return existing
+    props["status"] = "published"
+    props.pop("closed_at", None)
+    svc._object_repo.update(key, {"properties": props})
+    return svc.get_object(key)
+
+
 def delete_survey(key: str) -> bool:
     """删除问卷。判据是「有没有收到作答」，不是状态。
 
@@ -766,6 +784,7 @@ def add_participant_rows(survey_key: str, project_id: str, rows: list[dict]) -> 
             "level": row.get("level", "") or "",
             "segment": row.get("segment", "") or "",
             "phone": row.get("phone", "") or "",
+            "extra": row.get("extra") if isinstance(row.get("extra"), dict) else {},
             "email": row.get("email", "") or "",
             "wechat": row.get("wechat", "") or "",
             "employee_id": row.get("employee_id", "") or "",

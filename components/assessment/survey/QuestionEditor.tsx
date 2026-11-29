@@ -42,6 +42,7 @@ export default function QuestionEditor({
   const [draft, setDraft] = useState<SurveyQuestion[]>(questions);
   const [sectionDraft, setSectionDraft] = useState<SurveySection[]>(sections);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [numbering, setNumbering] = useState<SurveyNumbering>(initialNumbering);
   const [numberingSaving, setNumberingSaving] = useState(false);
@@ -110,12 +111,8 @@ export default function QuestionEditor({
   };
 
   const removeQuestion = (id: string) => {
-    const target = draft.find((q) => q.id === id);
-    const text = target?.is_group_heading
-      ? `删除题组标题 ${id}？这不是一道题，删掉不会影响作答；但题目结构指教会变，已收到的作答会被标为「旧版本」并排除在统计之外。`
-      : `删除题目 ${id}？引用了它的分支条件和量表维度需要同步调整。已发布后删题同样会让已收作答变成旧版本。`;
-    if (!confirm(text)) return;
     setDraft((prev) => prev.filter((q) => q.id !== id));
+    setDeleteTarget(null);
   };
 
   const handleSave = async () => {
@@ -310,42 +307,52 @@ export default function QuestionEditor({
 
                       {q.type === 'matrix' && (
                         <div className="grid sm:grid-cols-2 gap-3">
-                          <LabelList
+                          <PairList
                             title="行"
-                            items={(q.rows || []).map((r) => r.label)}
-                            onChange={(labels) =>
-                              patchQuestion(q.id, {
-                                rows: labels.map((label, i) => ({
-                                  value: q.rows?.[i]?.value ?? `row${i + 1}`,
-                                  label,
-                                })),
-                              })
-                            }
+                            valuePrefix="row"
+                            items={q.rows || []}
+                            onChange={(rows) => patchQuestion(q.id, { rows })}
                           />
-                          <LabelList
+                          <PairList
                             title="列"
-                            items={(q.columns || []).map((c) => c.label)}
-                            onChange={(labels) =>
-                              patchQuestion(q.id, {
-                                columns: labels.map((label, i) => ({
-                                  value: q.columns?.[i]?.value ?? `col${i + 1}`,
-                                  label,
-                                })),
-                              })
-                            }
+                            valuePrefix="col"
+                            items={q.columns || []}
+                            onChange={(columns) => patchQuestion(q.id, { columns })}
                           />
                         </div>
                       )}
                         </>
                       )}
 
-                      <div className="flex justify-end">
-                        <button
-                          onClick={() => removeQuestion(q.id)}
-                          className="text-xs text-[#B23A2E] hover:underline"
-                        >
-                          {q.is_group_heading ? '删除此标题' : '删除此题'}
-                        </button>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {deleteTarget === q.id ? (
+                          <>
+                            <span className="text-[11px] text-[#B23A2E]">
+                              {q.is_group_heading
+                                ? '删除题组标题后，已收作答会标记为旧版本。'
+                                : '删除后已收作答会标记为旧版本，引用它的条件和量表维度需同步调整。'}
+                            </span>
+                            <button
+                              onClick={() => removeQuestion(q.id)}
+                              className="text-xs px-2 py-1 rounded bg-[#B23A2E] text-white hover:opacity-90"
+                            >
+                              确认删除
+                            </button>
+                            <button
+                              onClick={() => setDeleteTarget(null)}
+                              className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-600"
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => setDeleteTarget(q.id)}
+                            className="text-xs text-[#B23A2E] hover:underline"
+                          >
+                            {q.is_group_heading ? '删除此标题' : '删除此题'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -404,22 +411,73 @@ function OptionEditor({
   );
 }
 
-function LabelList({
-  title, items, onChange,
-}: { title: string; items: string[]; onChange: (labels: string[]) => void }) {
+function PairList({
+  title, items, onChange, valuePrefix,
+}: {
+  title: string;
+  items: Array<{ value: string; label: string }>;
+  onChange: (items: Array<{ value: string; label: string }>) => void;
+  valuePrefix: string;
+}) {
+  const taken = new Set(items.map((item) => item.value));
+
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= items.length) return;
+    const next = [...items];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    onChange(next);
+  };
+
   return (
     <div>
-      <p className="text-xs text-gray-400 mb-1">{title}</p>
+      <p className="text-xs text-gray-400 mb-1">{title}（可增删、上下调整顺序）</p>
       <div className="space-y-1">
-        {items.map((label, i) => (
-          <input
-            key={i}
-            value={label}
-            onChange={(e) => onChange(items.map((v, idx) => (idx === i ? e.target.value : v)))}
-            className="w-full text-xs border border-gray-200 rounded px-2 py-1"
-          />
+        {items.map((item, index) => (
+          <div key={item.value} className="flex items-center gap-1">
+            <span className="font-mono text-[10px] text-gray-300 w-10 flex-shrink-0">{item.value}</span>
+            <input
+              value={item.label}
+              onChange={(e) =>
+                onChange(items.map((x, idx) => (idx === index ? { ...x, label: e.target.value } : x)))
+              }
+              className="flex-1 min-w-0 text-xs border border-gray-200 rounded px-2 py-1"
+            />
+            <button
+              onClick={() => move(index, index - 1)}
+              disabled={index === 0}
+              className="text-xs text-gray-400 hover:text-gray-800 disabled:opacity-20 px-1"
+              aria-label={`${title}上移`}
+            >
+              ↑
+            </button>
+            <button
+              onClick={() => move(index, index + 1)}
+              disabled={index === items.length - 1}
+              className="text-xs text-gray-400 hover:text-gray-800 disabled:opacity-20 px-1"
+              aria-label={`${title}下移`}
+            >
+              ↓
+            </button>
+            <button
+              onClick={() => onChange(items.filter((_, idx) => idx !== index))}
+              className="text-xs text-gray-400 hover:text-[#B23A2E] px-1"
+              aria-label={`删除${title}`}
+            >
+              ×
+            </button>
+          </div>
         ))}
       </div>
+      <button
+        onClick={() => onChange([...items, { value: nextOptionValue(valuePrefix, taken), label: `新${title}` }])}
+        className="mt-1.5 text-xs text-gray-500 hover:text-gray-800"
+      >
+        + 添加{title}
+      </button>
+      <p className="text-[10px] text-gray-400 mt-1">
+        删除或重排会改变题目结构，已收作答会标记为旧版本；原始答案仍保留。
+      </p>
     </div>
   );
 }
