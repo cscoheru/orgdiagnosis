@@ -23,7 +23,9 @@ from app.services.assessment_service import (  # noqa: E402
     list_participants,
     publish_survey,
     reopen_survey,
+    unpublish_survey,
     update_survey,
+    SurveyStructureLocked,
 )
 from app.middleware.auth import is_public_path  # noqa: E402
 from app.services.survey.docx_parser import parse_docx  # noqa: E402
@@ -744,6 +746,54 @@ def test_reopen_closed_survey(install):
     assert props["status"] == "published"
     assert "closed_at" not in props
     assert obj is not None
+
+
+def test_published_survey_structure_is_locked(install):
+    """发布后改题会让在线填答与已收作答处在两个版本，必须挡在写库口。"""
+    install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="published", template="custom",
+        questions=[_single("A1")], sections=[],
+    )]))
+    with pytest.raises(SurveyStructureLocked):
+        update_survey("s1", {"questions": [_single("A1"), _single("A2")]})
+    with pytest.raises(SurveyStructureLocked):
+        update_survey("s1", {"scoring_model": {"version": 2}})
+
+
+def test_published_survey_metadata_still_editable(install):
+    """只锁结构：标题、截止时间这类不改作答语义的字段仍可更新。"""
+    fake = install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="published", template="custom",
+        questions=[_single("A1")], sections=[], title="旧标题",
+    )]))
+    update_survey("s1", {"title": "新标题"})
+    assert fake.store["s1"]["properties"]["title"] == "新标题"
+
+
+def test_unpublish_unlocks_structure_and_allows_republish(install):
+    fake = install(FakeSvc([_obj(
+        "s1", "Assessment_Survey", status="published", template="custom",
+        questions=[_single("A1")], sections=[], published_at="2026-11-01",
+    )]))
+    unpublish_survey("s1")
+    props = fake.store["s1"]["properties"]
+    assert props["status"] == "draft"
+    assert "published_at" not in props
+
+    # 回到草稿后可以改结构，再发布；已收作答不在这个测试范围，由版本指纹兜底
+    update_survey("s1", {"questions": [_single("A1"), _single("A2")]})
+    assert len(fake.store["s1"]["properties"]["questions"]) == 2
+    assert publish_survey("s1")["properties"]["status"] == "published"
+
+
+def test_unpublish_closed_survey_clears_closed_at(install):
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", status="closed", closed_at="2026-11-01"),
+    ]))
+    unpublish_survey("s1")
+    props = fake.store["s1"]["properties"]
+    assert props["status"] == "draft"
+    assert "closed_at" not in props
 
 
 def test_confirm_roster_does_not_shadow_survey_key(monkeypatch):

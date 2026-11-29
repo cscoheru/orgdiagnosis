@@ -10,6 +10,8 @@ interface Props {
   questions: SurveyQuestion[];
   sections: SurveySection[];
   numbering?: SurveyNumbering;
+  /** 发布/关闭状态下只读：题目结构已锁定，要改先取消发布回草稿 */
+  readOnly?: boolean;
   onSaved: (questions: SurveyQuestion[], sections: SurveySection[]) => void;
   /** 题号设置写库成功后通知父级重新拉取，否则切换页签重挂载会读回旧值 */
   onNumberingSaved?: () => void;
@@ -37,6 +39,7 @@ function nextOptionValue(prefix: string, taken: Set<string>): string {
 
 export default function QuestionEditor({
   surveyKey, questions, sections, numbering: initialNumbering = 'sequential',
+  readOnly = false,
   onSaved, onNumberingSaved,
 }: Props) {
   const [draft, setDraft] = useState<SurveyQuestion[]>(questions);
@@ -135,7 +138,11 @@ export default function QuestionEditor({
   ].filter((block) => block.section || block.items.length > 0);
 
   return (
-    <div className="space-y-4">
+    <fieldset
+      disabled={readOnly}
+      aria-readonly={readOnly || undefined}
+      className={`space-y-4 min-w-0 ${readOnly ? 'opacity-70' : ''}`}
+    >
       <div className="flex items-center justify-between">
         <p className="text-xs text-gray-500">
           共 {draft.filter((q) => !q.is_group_heading).length} 题
@@ -369,7 +376,7 @@ export default function QuestionEditor({
           </button>
         </div>
       ))}
-    </div>
+    </fieldset>
   );
 }
 

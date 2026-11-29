@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   getSurveyDetail, listParticipants, listSurveyResponses, getSurveyResponse,
-  publishSurvey, closeSurvey, reopenSurvey,
+  publishSurvey, closeSurvey, reopenSurvey, unpublishSurvey,
 } from '@/lib/api/assessment-api';
 import type { Survey, SurveyParticipant, SurveyResponse, SurveyStats } from '@/types/assessment';
 import ParticipantManager from './ParticipantManager';
@@ -123,6 +123,9 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
   // 用 `=== 'custom'` 会让它们落进 OPI 分支，而项目里根本没有 OPI 工具。
   const isCustom = p.template !== 'opi';
   const hasQuestions = (p.questions?.length ?? 0) > 0;
+  // 结构（题目/章节/量表）只在草稿可改：发布后改题会让在线填答和已收作答
+  // 处在两个版本。要改就先「取消发布」，改完再发布。
+  const canEditStructure = p.status === 'draft';
 
   if (selectedResponse && (selectedResponse.properties.template || p.template) !== 'opi') {
     return (
@@ -147,13 +150,14 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
     stats: '统计分析',
   };
 
-  const handleStatus = async (action: 'publish' | 'close' | 'reopen') => {
+  const handleStatus = async (action: 'publish' | 'close' | 'reopen' | 'unpublish') => {
     setStatusBusy(true);
     setActionError(null);
     try {
       if (action === 'publish') await publishSurvey(surveyId);
       else if (action === 'close') await closeSurvey(surveyId);
-      else await reopenSurvey(surveyId);
+      else if (action === 'reopen') await reopenSurvey(surveyId);
+      else await unpublishSurvey(surveyId);
       await refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : '操作失败');
@@ -204,23 +208,47 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
               </button>
             )}
             {p.status === 'published' && (
-              <button
-                onClick={() => handleStatus('close')}
-                disabled={statusBusy}
-                className="px-3 py-1 text-xs text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-              >
-                关闭
-              </button>
+              <>
+                <button
+                  onClick={() => handleStatus('close')}
+                  disabled={statusBusy}
+                  className="px-3 py-1 text-xs text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+                >
+                  关闭
+                </button>
+                {isCustom && (
+                  <button
+                    onClick={() => handleStatus('unpublish')}
+                    disabled={statusBusy}
+                    title="回到草稿后可修改题目；取消期间填写链接暂不可作答，已收作答保留"
+                    className="px-3 py-1 text-xs text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50"
+                  >
+                    取消发布
+                  </button>
+                )}
+              </>
             )}
             {p.status === 'closed' && (
-              <button
-                onClick={() => handleStatus('reopen')}
-                disabled={statusBusy}
-                title="重新打开后可以继续收集作答；已收作答保留"
-                className="px-3 py-1 text-xs text-green-700 bg-green-50 rounded-lg hover:bg-green-100 disabled:opacity-50"
-              >
-                重新打开
-              </button>
+              <>
+                <button
+                  onClick={() => handleStatus('reopen')}
+                  disabled={statusBusy}
+                  title="重新打开后可以继续收集作答；已收作答保留"
+                  className="px-3 py-1 text-xs text-green-700 bg-green-50 rounded-lg hover:bg-green-100 disabled:opacity-50"
+                >
+                  重新打开
+                </button>
+                {isCustom && (
+                  <button
+                    onClick={() => handleStatus('unpublish')}
+                    disabled={statusBusy}
+                    title="回到草稿后可修改题目；已收作答保留，改完重新发布即可继续收集"
+                    className="px-3 py-1 text-xs text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50"
+                  >
+                    取消发布
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -285,15 +313,27 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
       {/* Tab content */}
       {activeTab === 'questions' && isCustom && (
         <div className="space-y-4">
+          {!canEditStructure && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-800 leading-relaxed">
+              问卷已{p.status === 'closed' ? '关闭' : '发布'}，题目结构已锁定，避免在线填答与已收作答出现版本差异。
+              需要修改请先点右上角「取消发布」回到草稿；取消期间填写链接暂不可作答，已收作答会保留。
+            </div>
+          )}
           {!hasQuestions || reimporting ? (
-            <ImportWizard
-              projectId={projectId || p.project_id}
-              mode={hasQuestions ? 'reimport' : 'create'}
-              surveyKey={surveyId}
-              initialNumbering={p.numbering}
-              onDone={async () => { setReimporting(false); await refresh(); }}
-              onCancel={hasQuestions ? () => setReimporting(false) : undefined}
-            />
+            canEditStructure ? (
+              <ImportWizard
+                projectId={projectId || p.project_id}
+                mode={hasQuestions ? 'reimport' : 'create'}
+                surveyKey={surveyId}
+                initialNumbering={p.numbering}
+                onDone={async () => { setReimporting(false); await refresh(); }}
+                onCancel={hasQuestions ? () => setReimporting(false) : undefined}
+              />
+            ) : (
+              <div className="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-500 text-center">
+                当前问卷不是草稿，题目结构已锁定。先「取消发布」回到草稿，再导入或编辑题目。
+              </div>
+            )
           ) : (
             <>
               <div className="bg-white border border-gray-200 rounded-xl px-4 py-3">
@@ -302,12 +342,14 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
                     {p.source_docx ? `来源：${p.source_docx}` : '通用问卷'}
                     {p.import_warnings?.length ? ` · 导入时 ${p.import_warnings.length} 处待核对` : ''}
                   </p>
-                  <button
-                    onClick={() => setReimporting(true)}
-                    className="text-xs text-gray-500 hover:text-gray-800"
-                  >
-                    重新导入 Word
-                  </button>
+                  {canEditStructure && (
+                    <button
+                      onClick={() => setReimporting(true)}
+                      className="text-xs text-gray-500 hover:text-gray-800"
+                    >
+                      重新导入 Word
+                    </button>
+                  )}
                 </div>
                 {/* 只给条数等于没给：结构问题降级为告警后，这里是唯一的核对入口 */}
                 {p.import_warnings && p.import_warnings.length > 0 && (
@@ -346,16 +388,22 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
                       questions={p.questions || []}
                       sections={p.sections || []}
                       numbering={p.numbering}
+                      readOnly={!canEditStructure}
                       onSaved={() => refresh()}
                       onNumberingSaved={() => refresh()}
                     />
                   ) : p.scoring_model ? (
-                    <ScaleEditor
-                      surveyKey={surveyId}
-                      questions={p.questions || []}
-                      scoringModel={p.scoring_model}
-                      onSaved={() => refresh()}
-                    />
+                    <fieldset
+                      disabled={!canEditStructure}
+                      className={canEditStructure ? undefined : 'opacity-70'}
+                    >
+                      <ScaleEditor
+                        surveyKey={surveyId}
+                        questions={p.questions || []}
+                        scoringModel={p.scoring_model}
+                        onSaved={() => refresh()}
+                      />
+                    </fieldset>
                   ) : (
                     <p className="text-xs text-gray-400 py-6 text-center">
                       还没有量表。先保存题目，再点「按题目重新生成」。

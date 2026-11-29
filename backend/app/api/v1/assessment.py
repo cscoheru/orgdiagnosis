@@ -20,8 +20,8 @@ from app.services.assessment_service import (
     generate_competency_report,
     # Survey management
     create_survey, get_survey, list_surveys, update_survey,
-    clone_survey,
-    publish_survey, close_survey, reopen_survey, delete_survey,
+    clone_survey, SurveyStructureLocked,
+    publish_survey, close_survey, reopen_survey, unpublish_survey, delete_survey,
     add_participants, list_participants, get_participant_by_token,
     get_participant,
     delete_participant,
@@ -559,6 +559,9 @@ def api_update_survey(key: str, data: dict):
     try:
         obj = update_survey(key, data)
         return {"survey": obj}
+    except SurveyStructureLocked as e:
+        # 已发布的结构不能改：409 让前端提示先取消发布，而不是当成参数写错
+        raise HTTPException(409, str(e)) from e
     except ValueError as e:
         # 只有「问卷不存在」是 404，其余是参数问题
         code = 404 if "not found" in str(e) else 400
@@ -600,6 +603,20 @@ def api_close_survey(key: str):
 def api_reopen_survey(key: str):
     try:
         obj = reopen_survey(key)
+        return {"survey": obj}
+    except ValueError as e:
+        code = 404 if "not found" in str(e) else 409
+        raise HTTPException(code, str(e)) from e
+
+
+@router.post("/assessment/surveys/{key}/unpublish", summary="取消发布，回到草稿以修改题目")
+def api_unpublish_survey(key: str):
+    """published / closed → draft。
+
+    对外链接在草稿状态下不可作答；已收作答保留，改完重新发布即可继续收集。
+    """
+    try:
+        obj = unpublish_survey(key)
         return {"survey": obj}
     except ValueError as e:
         code = 404 if "not found" in str(e) else 409

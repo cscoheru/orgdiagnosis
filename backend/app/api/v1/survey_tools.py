@@ -129,24 +129,25 @@ async def api_import_preview(file: UploadFile = File(...)):
 
 @router.post("/assessment/surveys/{key}/import", summary="保存确认后的题目与量表")
 def api_apply_import(key: str, data: dict):
-    """草稿问卷导入不做硬拦截，已发布的必须结构完整。
+    """草稿问卷导入不做硬拦截，已发布/关闭的问卷结构已锁定。
 
     草稿导错一行抬头不该被挡在编辑器门外（用户连修的机会都没有），所以问题只写进
-    import_warnings 交给编辑器。但已发布的问卷重新导入会**绕过发布门禁**直接换掉
-    对外结构，这条路径必须按发布标准校验。
+    import_warnings 交给编辑器。但已发布/关闭的问卷不能再换对外结构：
+    在线填答的人和已收作答必须在同一版本上，必须先取消发布回草稿。
     """
-    from app.services.assessment_service import get_survey
+    from app.services.assessment_service import SurveyStructureLocked, get_survey
 
     questions = data.get("questions") or []
     problems = ops.check_questionnaire(questions, data.get("sections") or [])
 
     survey = get_survey(key)
     status = (survey or {}).get("properties", {}).get("status")
-    if problems and status and status != "draft":
+    # 结构锁优先于结构校验：已发布时不管导入内容完不完整都不允许换掉对外结构，
+    # 统一回 409 提示先取消发布；草稿才继续走「问题降级为告警」的宽松路径。
+    if status in ("published", "closed"):
         raise HTTPException(
-            400,
-            "问卷已发布，重新导入必须结构完整（否则填答链接会立刻变成坏问卷）："
-            + "；".join(problems[:10]),
+            409,
+            "问卷已发布，题目结构已锁定；请先「取消发布」回到草稿，再重新导入或编辑。",
         )
 
     if problems:
@@ -158,8 +159,10 @@ def api_apply_import(key: str, data: dict):
         data = {**data, "warnings": merged}
     try:
         return ops.apply_docx_import(key, data)
+    except SurveyStructureLocked as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
 
 
 # ──────────────────────────────────────────────
@@ -168,7 +171,7 @@ def api_apply_import(key: str, data: dict):
 
 @router.patch("/assessment/surveys/{key}/questions", summary="保存题目与章节")
 def api_update_questions(key: str, data: dict):
-    from app.services.assessment_service import update_survey
+    from app.services.assessment_service import SurveyStructureLocked, update_survey
 
     questions = data.get("questions")
     if questions is None:
@@ -179,27 +182,35 @@ def api_update_questions(key: str, data: dict):
         raise HTTPException(400, "；".join(errors[:10]))
     try:
         return {"survey": update_survey(key, {"questions": questions, "sections": sections})}
+    except SurveyStructureLocked as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
 
 @router.patch("/assessment/surveys/{key}/scale", summary="保存量表（人工口径）")
 def api_update_scale(key: str, data: dict):
-    from app.services.assessment_service import update_survey
+    from app.services.assessment_service import SurveyStructureLocked, update_survey
 
     scale = data.get("scoring_model") if "scoring_model" in data else data.get("scale")
     if not isinstance(scale, dict):
         raise HTTPException(400, "缺少 scoring_model")
     try:
         return {"survey": update_survey(key, {"scoring_model": scale})}
+    except SurveyStructureLocked as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
 
 @router.post("/assessment/surveys/{key}/scale/regenerate", summary="按当前题目重新生成量表初稿")
 def api_regenerate_scale(key: str):
+    from app.services.assessment_service import SurveyStructureLocked
+
     try:
         return ops.regenerate_scale(key)
+    except SurveyStructureLocked as exc:
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 

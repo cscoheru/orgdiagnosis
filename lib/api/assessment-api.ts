@@ -181,6 +181,10 @@ export async function reopenSurvey(key: string) {
   return apiFetch<{ survey: Survey }>(`/api/v1/assessment/surveys/${key}/reopen`, { method: 'POST' });
 }
 
+export async function unpublishSurvey(key: string) {
+  return apiFetch<{ survey: Survey }>(`/api/v1/assessment/surveys/${key}/unpublish`, { method: 'POST' });
+}
+
 export async function addParticipants(surveyKey: string, names: string[], department?: string) {
   return apiFetch<{ participants: SurveyParticipant[]; added: number }>(`/api/v1/assessment/surveys/${surveyKey}/participants`, {
     method: 'POST',

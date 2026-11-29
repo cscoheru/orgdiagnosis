@@ -643,13 +643,20 @@ def list_surveys(project_id: str) -> list[dict]:
 
 
 # 可经 PATCH 修改的问卷字段。问卷内容（题目/章节/量表）也走这里。
-# 发布后再改只影响后续作答；已提交的 response 保留提交时的 survey_version。
 SURVEY_UPDATABLE_FIELDS = (
     "title", "description", "anonymous", "deadline", "template",
     "questions", "sections", "scoring_model", "numbering",
     "share_token", "collect_identity", "send_config",
     "source_docx", "import_warnings",
 )
+
+# 对外契约字段：一旦发布，填答人看到的题目结构就不能再变。
+# 只锁结构，标题/截止时间/发送配置这些不改变作答语义的字段仍可改。
+SURVEY_STRUCTURE_FIELDS = ("questions", "sections", "scoring_model")
+
+
+class SurveyStructureLocked(ValueError):
+    """已发布/已关闭的问卷不能直接改题目结构，必须先取消发布回草稿。"""
 
 
 def update_survey(key: str, updates: dict) -> dict:
@@ -658,6 +665,19 @@ def update_survey(key: str, updates: dict) -> dict:
     if not existing:
         raise ValueError(f"Survey {key} not found")
     props = existing.get("properties", {})
+    # 发布后再改题会让「正在填答的人」和「已收作答」处在不同版本：
+    # 已收的 response 有 survey_version 指纹，但正在填的人拿到的是新旧混合结构，
+    # 轻则答案对不上题号，重则条件跳转指向不存在的题。发布即冻结结构，
+    # 要改先取消发布回草稿——链接会暂时不可用，但已收作答不丢。
+    if props.get("status") in ("published", "closed"):
+        locked = [field for field in SURVEY_STRUCTURE_FIELDS if field in updates]
+        if locked:
+            labels = {"questions": "题目", "sections": "章节", "scoring_model": "量表"}
+            state = "已关闭" if props.get("status") == "closed" else "已发布"
+            raise SurveyStructureLocked(
+                f"问卷{state}，题目结构已锁定（" + "、".join(labels[f] for f in locked) + "）。"
+                "请先「取消发布」回到草稿，修改后再重新发布；已收作答会保留。"
+            )
     # 这里写库绕过了 ObjectService 的元模型校验，枚举值得自己挡。
     # 挡在写入端而不是渲染端：填写页拿到一个不认识的 numbering 只会静默按连续编号渲染，
     # 用户以为设置生效了，其实没有。
@@ -727,6 +747,27 @@ def reopen_survey(key: str) -> dict:
     if props.get("status") != "closed":
         return existing
     props["status"] = "published"
+    props.pop("closed_at", None)
+    svc._object_repo.update(key, {"properties": props})
+    return svc.get_object(key)
+
+
+def unpublish_survey(key: str) -> dict:
+    """取消发布：published / closed → draft，解锁题目结构以便修改。
+
+    取消发布后对外链接立即返回 403（草稿不可作答），已收作答原样保留；
+    修改完成重新发布即可继续收集。published_at 一并清掉，避免列表把
+    一份草稿显示成「已发布过」。
+    """
+    svc = _get_svc()
+    existing = svc.get_object(key)
+    if not existing:
+        raise ValueError(f"Survey {key} not found")
+    props = existing.get("properties", {})
+    if props.get("status") not in ("published", "closed"):
+        return existing
+    props["status"] = "draft"
+    props.pop("published_at", None)
     props.pop("closed_at", None)
     svc._object_repo.update(key, {"properties": props})
     return svc.get_object(key)
