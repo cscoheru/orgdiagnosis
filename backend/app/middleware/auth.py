@@ -61,6 +61,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if not auth_enabled:
             return await call_next(request)
 
+        # 启动时的 seed / 内部健康检查会直接请求 127.0.0.1:8000。
+        # 只放行「来源是本机且没有任何代理头」的请求：经 nginx 进来的请求
+        # 一定带 X-Forwarded-For / X-Real-IP，无法用它伪造本机身份。
+        client_host = request.client.host if request.client else ""
+        is_internal = (
+            client_host in ("127.0.0.1", "::1")
+            and not request.headers.get("x-forwarded-for")
+            and not request.headers.get("x-real-ip")
+        )
+        if is_internal:
+            return await call_next(request)
+
         token = _token_from_request(request)
         if not token:
             return JSONResponse(
