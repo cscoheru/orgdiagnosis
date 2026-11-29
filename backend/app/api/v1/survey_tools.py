@@ -269,10 +269,10 @@ def api_confirm_roster(key: str, data: dict):
             email = ""
         raw_extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
         extra: dict[str, str] = {}
-        for key, value in list(raw_extra.items())[:50]:
+        for extra_key, value in list(raw_extra.items())[:50]:
             if value in (None, "") or isinstance(value, (dict, list)):
                 continue
-            extra[str(key)[:50]] = str(value)[:200]
+            extra[str(extra_key)[:50]] = str(value)[:200]
         cleaned.append({
             "name": name[:100],
             "department": str(row.get("department") or "").strip()[:100],

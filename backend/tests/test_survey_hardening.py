@@ -744,3 +744,26 @@ def test_reopen_closed_survey(install):
     assert props["status"] == "published"
     assert "closed_at" not in props
     assert obj is not None
+
+
+def test_confirm_roster_does_not_shadow_survey_key(monkeypatch):
+    """extra 字段循环变量不能覆盖路径里的 survey key（曾导致 survey_id='排名'）。"""
+    from app.api.v1 import survey_tools
+    from app.services import assessment_service as svc
+
+    captured: dict = {}
+    monkeypatch.setattr(svc, "get_survey", lambda key: {"properties": {"project_id": "p"}})
+
+    def fake_add(survey_key, project_id, rows):
+        captured["survey_key"] = survey_key
+        captured["rows"] = rows
+        return rows
+
+    monkeypatch.setattr(svc, "add_participant_rows", fake_add)
+
+    result = survey_tools.api_confirm_roster("S1", {
+        "rows": [{"name": "张三", "extra": {"城市": "枣庄", "排名": "1"}}],
+    })
+    assert captured["survey_key"] == "S1"
+    assert result["created"] == 1
+    assert captured["rows"][0]["extra"] == {"城市": "枣庄", "排名": "1"}
