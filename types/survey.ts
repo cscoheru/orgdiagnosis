@@ -159,6 +159,7 @@ export interface RosterRow {
   department?: string;
   level?: string;
   segment?: string;
+  phone?: string;
   email?: string;
   wechat?: string;
   employee_id?: string;
@@ -171,6 +172,7 @@ export interface RosterPreview {
   columns: Record<string, string>;
   header_found: boolean;
   detected: Record<string, string>;
+  warnings?: string[];
 }
 
 export interface RosterImportResult {

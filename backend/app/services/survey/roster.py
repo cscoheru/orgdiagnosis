@@ -14,14 +14,15 @@ from typing import Any
 
 from app.services.survey.uploads import ensure_archive_within_limit
 
-HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "name": ("姓名", "员工姓名", "名字", "人员姓名", "name", "employee name"),
-    "department": ("部门", "所属部门", "所属机构", "机构", "组织", "片区", "区域", "department", "dept"),
-    "level": ("层级", "职级", "岗位层级", "岗位级别", "级别", "职务", "职位", "岗位", "level", "rank", "grade"),
+HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "name": ("姓名", "名字", "人员姓名", "员工姓名", "填表人", "受访者", "被调查人", "被评价人", "name"),
+    "department": ("部门", "所属部门", "片区", "区域", "机构", "组织", "单位", "department", "dept"),
+    "level": ("层级", "职级", "级别", "岗位层级", "岗位级别", "职务", "职位", "岗位", "level", "rank", "grade"),
     "segment": ("序列", "条线", "分组", "类别", "segment", "series"),
-    "email": ("邮箱", "电子邮箱", "邮件", "电子邮件", "email", "e-mail", "mail"),
-    "wechat": ("微信", "微信号", "wechat", "weixin", "wx"),
-    "employee_id": ("工号", "员工编号", "员工号", "编号", "employee id", "employee_id", "id"),
+    "employee_id": ("工号", "员工号", "员工编号", "编号", "编码", "工牌", "employee id", "employee_id"),
+    "phone": ("手机", "电话", "联系方式", "联系电话", "手机号", "mobile", "phone", "tel"),
+    "email": ("邮箱", "邮件", "email", "e-mail", "mail"),
+    "wechat": ("微信", "wechat", "weixin", "wx"),
 }
 
 MAX_ROSTER_ROWS = 2000
@@ -47,13 +48,35 @@ def _norm(text: Any) -> str:
 
 
 def _match_header(cell: Any) -> str | None:
+    """表头关键字匹配。
+
+    客户表头经常带后缀/括号（「姓名（必填）」「所属片区/区域」「联系方式」），
+    精确相等会漏掉。这里用「关键字包含」：只要表头里出现该字段的关键词就认。
+    """
     norm = _norm(cell)
     if not norm:
         return None
-    for field, aliases in HEADER_ALIASES.items():
-        if norm in {_norm(a) for a in aliases}:
-            return field
+    for field, keywords in HEADER_KEYWORDS.items():
+        for keyword in keywords:
+            if _norm(keyword) in norm:
+                return field
     return None
+
+
+def _find_header_row(rows: list[list[Any]]) -> tuple[int | None, dict[int, str]]:
+    """在前 10 行里找表头行：至少认出 2 列，或至少认出姓名列。
+
+    名单上方经常有「XX公司员工名单」这种合并标题行，不能只看第一行。
+    """
+    for idx, row in enumerate(rows[:10]):
+        mapping: dict[int, str] = {}
+        for col, cell in enumerate(row):
+            field = _match_header(cell)
+            if field and field not in mapping.values():
+                mapping[col] = field
+        if len(mapping) >= 2 or "name" in mapping.values():
+            return idx, mapping
+    return None, {}
 
 
 def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
@@ -148,6 +171,15 @@ def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
     return mapping
 
 
+def _detect_name_column(rows: list[list[Any]]) -> int | None:
+    """在给定行里按内容找最像姓名的一列。"""
+    mapping = _detect_headerless_columns(rows)
+    for idx, field in mapping.items():
+        if field == "name":
+            return idx
+    return None
+
+
 def parse_roster(data: bytes, filename: str = "") -> dict:
     """解析名单。
 
@@ -160,22 +192,25 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
     raw_rows = [r for r in raw_rows if any(str(c or "").strip() for c in r)]
     if not raw_rows:
         return {"rows": [], "errors": [{"row_no": 0, "reason": "文件为空"}],
-                "duplicates": [], "columns": {}, "header_found": False, "detected": {}}
+                "duplicates": [], "columns": {}, "header_found": False, "detected": {}, "warnings": []}
 
-    # 表头：第一行里至少要能认出一个已知列名
-    header_map: dict[int, str] = {}
-    for idx, cell in enumerate(raw_rows[0]):
-        field = _match_header(cell)
-        if field:
-            header_map[idx] = field
-
-    if header_map:
-        data_rows = raw_rows[1:]
-        offset = 2
-        columns = {field: _col_letter(idx) for idx, field in header_map.items()}
+    # 表头：在前 10 行里找，允许上方有合并标题行；认不出姓名列时按内容兜底
+    header_idx, header_map = _find_header_row(raw_rows)
+    if header_idx is not None:
+        data_rows = raw_rows[header_idx + 1:]
+        offset = header_idx + 2
         header_found = True
+        if "name" not in header_map.values():
+            name_idx = _detect_name_column(data_rows)
+            if name_idx is not None and name_idx not in header_map:
+                header_map[name_idx] = "name"
+        columns = {field: _col_letter(idx) for idx, field in header_map.items()}
     else:
         header_map = _detect_headerless_columns(raw_rows)
+        if "name" not in header_map.values():
+            name_idx = _detect_name_column(raw_rows)
+            if name_idx is not None:
+                header_map[name_idx] = "name"
         if "name" not in header_map.values():
             header_map = {0: "name", 1: "department"}
         data_rows = raw_rows
@@ -183,15 +218,10 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
         columns = {field: _col_letter(idx) for idx, field in header_map.items()}
         header_found = False
 
-    if "name" not in header_map.values():
-        return {
-            "rows": [],
-            "errors": [{"row_no": 1, "reason": "未找到“姓名”列，请确认表头"}],
-            "duplicates": [],
-            "columns": columns,
-            "header_found": header_found,
-            "detected": columns,
-        }
+    warnings: list[str] = []
+    has_name_column = "name" in header_map.values()
+    if not has_name_column:
+        warnings.append("未识别到姓名列，请在预览里补填姓名或调整表头后重新上传")
 
     parsed: list[dict] = []
     errors: list[dict] = []
@@ -208,13 +238,17 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
                 text = text[:-2]
             record[field] = text
 
+        record.setdefault("name", "")
         name = record.get("name", "")
         if not name:
             errors.append({"row_no": row_no, "reason": "姓名为空"})
-            continue
+            if has_name_column:
+                # 有姓名列但这一行空：视为噪声行，跳过
+                continue
+            # 没识别到姓名列：保留行，让用户在预览里补/改
 
         record["row_no"] = row_no
-        for field in ("department", "level", "segment", "email", "wechat", "employee_id"):
+        for field in ("department", "level", "segment", "phone", "email", "wechat", "employee_id"):
             record.setdefault(field, "")
 
         if record["email"] and not _looks_like_email(record["email"]):
@@ -239,6 +273,7 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
         "columns": columns,
         "header_found": header_found,
         "detected": columns,
+        "warnings": warnings,
     }
 
 

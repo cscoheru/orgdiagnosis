@@ -9,16 +9,17 @@ interface Props {
   onImported: () => void;
 }
 
-const TEMPLATE_CSV = '姓名,部门,层级,邮箱,微信,工号\n张三,生产中心,经理,zhangsan@example.com,zhangsan,A001\n';
+const TEMPLATE_CSV = '姓名,部门/片区,层级,联系方式,邮箱,微信,工号\n张三,生产中心,经理,13800000000,zhangsan@example.com,zhangsan,A001\n';
 
 const emptyRow = (): RosterRow => ({
-  name: '', department: '', level: '', segment: '', email: '', wechat: '', employee_id: '',
+  name: '', department: '', level: '', segment: '', phone: '', email: '', wechat: '', employee_id: '',
 });
 
 const FIELDS: Array<{ key: keyof RosterRow; label: string; width: string }> = [
   { key: 'name', label: '姓名*', width: 'w-24' },
   { key: 'department', label: '部门/片区', width: 'w-32' },
   { key: 'level', label: '层级', width: 'w-24' },
+  { key: 'phone', label: '联系方式', width: 'w-32' },
   { key: 'email', label: '邮箱', width: 'w-44' },
   { key: 'wechat', label: '微信', width: 'w-28' },
   { key: 'employee_id', label: '工号', width: 'w-24' },
@@ -130,6 +131,14 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
             )}
             <button onClick={reset} className="text-gray-500 hover:text-gray-800 ml-auto">重新选择文件</button>
           </div>
+
+          {preview.warnings && preview.warnings.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+              {preview.warnings.map((warning, i) => (
+                <p key={i} className="text-xs text-amber-700">· {warning}</p>
+              ))}
+            </div>
+          )}
 
           {preview.errors.length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 max-h-32 overflow-y-auto">

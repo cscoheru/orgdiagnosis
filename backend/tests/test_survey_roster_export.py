@@ -76,11 +76,13 @@ def test_duplicate_names_reported_not_merged():
     assert result["duplicates"][0]["rows"] == [2, 3]
 
 
-def test_missing_name_column_returns_error():
+def test_missing_name_column_returns_editable_rows():
+    """认不出姓名列时不再硬拒绝：返回可编辑行 + 告警，让用户在预览里补。"""
     data = "部门,邮箱\n华东,a@b.com\n".encode()
     result = parse_roster(data, "roster.csv")
-    assert result["rows"] == []
-    assert "未找到“姓名”列" in result["errors"][0]["reason"]
+    assert result["warnings"]
+    assert result["rows"] and result["rows"][0]["name"] == ""
+    assert any("姓名" in err["reason"] for err in result["errors"])
 
 
 def test_tracking_rows_link_and_completion():
@@ -125,9 +127,10 @@ def test_xlsx_export_roundtrip():
     ws = wb.active
     assert ws["B1"].value == "姓名"
     assert ws["D1"].value == "层级"
-    assert ws["H1"].value == "测评链接"
+    assert ws["E1"].value == "联系方式"
+    assert ws["I1"].value == "测评链接"
     assert ws["B2"].value == "张三"
-    assert ws["H2"].value == "https://x/survey/t"
+    assert ws["I2"].value == "https://x/survey/t"
     assert ws.freeze_panes == "A2"
 
 
@@ -194,3 +197,31 @@ def test_headerless_detects_department_and_level():
     assert row["name"] == "张三"
     assert row["department"] == "销售部"
     assert row["level"] == "经理"
+
+
+def test_header_with_suffix_and_title_row():
+    """表头上方有标题行、姓名列带「（必填）」后缀也要能识别。"""
+    data = (
+        "泸州特曲员工名单\n"
+        "工号,姓名（必填）,所属片区,职级,联系方式\n"
+        "A001,张三,华东片区,经理,13800000000\n"
+        "A002,李四,华南片区,主管,13900000000\n"
+    ).encode()
+    result = parse_roster(data, "roster.csv")
+    assert result["header_found"] is True
+    assert result["errors"] == []
+    first = result["rows"][0]
+    assert first["name"] == "张三"
+    assert first["department"] == "华东片区"
+    assert first["level"] == "经理"
+    assert first["phone"] == "13800000000"
+    assert first["employee_id"] == "A001"
+
+
+def test_header_row_without_name_detects_by_content():
+    """表头能认出部门/职级但没有姓名列时，按内容把姓名列补上。"""
+    data = "工号,人员,所属片区,职级\nA001,张三,华东片区,经理\nA002,李四,华南片区,主管\n".encode()
+    result = parse_roster(data, "roster.csv")
+    assert result["errors"] == []
+    assert result["rows"][0]["name"] == "张三"
+    assert result["rows"][0]["department"] == "华东片区"

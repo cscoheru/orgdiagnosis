@@ -272,6 +272,7 @@ def api_confirm_roster(key: str, data: dict):
             "department": str(row.get("department") or "").strip()[:100],
             "level": str(row.get("level") or "").strip()[:100],
             "segment": str(row.get("segment") or "").strip()[:100],
+            "phone": str(row.get("phone") or "").strip()[:50],
             "email": email[:200],
             "wechat": str(row.get("wechat") or "").strip()[:100],
             "employee_id": str(row.get("employee_id") or "").strip()[:100],

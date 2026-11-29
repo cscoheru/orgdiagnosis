@@ -764,6 +764,7 @@ def add_participant_rows(survey_key: str, project_id: str, rows: list[dict]) -> 
             "department": row.get("department", "") or "",
             "level": row.get("level", "") or "",
             "segment": row.get("segment", "") or "",
+            "phone": row.get("phone", "") or "",
             "email": row.get("email", "") or "",
             "wechat": row.get("wechat", "") or "",
             "employee_id": row.get("employee_id", "") or "",

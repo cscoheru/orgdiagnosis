@@ -157,6 +157,8 @@ export interface SurveyParticipant {
     department: string;
     /** 名单导入的层级/职级 */
     level?: string;
+    /** 名单导入的手机/联系方式 */
+    phone?: string;
     invite_token: string;
     response_key: string | null;
     status: 'invited' | 'in_progress' | 'completed';
