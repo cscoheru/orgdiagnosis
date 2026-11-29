@@ -723,3 +723,12 @@ def test_clone_survey_missing(install):
     install(FakeSvc([]))
     with _pytest.raises(ValueError):
         clone_survey("nope")
+
+
+def test_participant_meta_declares_level():
+    """白名单会丢弃未声明字段：删掉 level 声明时这条必须先红。"""
+    from scripts.seed_meta_models import META_MODELS
+
+    participant = next(m for m in META_MODELS if m["model_key"] == "Assessment_Participant")
+    fields = {f["field_name"] for f in participant["fields"]}
+    assert "level" in fields

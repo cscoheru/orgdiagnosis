@@ -225,6 +225,68 @@ async def api_import_roster(key: str, file: UploadFile = File(...)):
     return result
 
 
+@router.post("/assessment/surveys/{key}/participants/import/preview", summary="解析名单（预览，不落库）")
+async def api_preview_roster(key: str, file: UploadFile = File(...)):
+    from app.services.assessment_service import get_survey
+
+    survey = get_survey(key)
+    if not survey:
+        raise HTTPException(404, "问卷不存在")
+    data = await _read_upload(file)
+    try:
+        return ops.preview_roster(data, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.post("/assessment/surveys/{key}/participants/import/confirm", summary="确认导入编辑后的名单")
+def api_confirm_roster(key: str, data: dict):
+    from app.services.assessment_service import add_participant_rows, get_survey
+
+    survey = get_survey(key)
+    if not survey:
+        raise HTTPException(404, "问卷不存在")
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        raise HTTPException(400, "缺少 rows")
+    if len(rows) > 2000:
+        raise HTTPException(400, "单次最多导入 2000 人，请分批")
+
+    project_id = survey.get("properties", {}).get("project_id", "")
+    cleaned: list[dict] = []
+    errors: list[dict] = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        row_no = row.get("row_no") or index
+        name = str(row.get("name") or "").strip()
+        if not name:
+            errors.append({"row_no": row_no, "reason": "姓名为空"})
+            continue
+        email = str(row.get("email") or "").strip()
+        if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            errors.append({"row_no": row_no, "reason": f"邮箱格式异常：{email}"})
+            email = ""
+        cleaned.append({
+            "name": name[:100],
+            "department": str(row.get("department") or "").strip()[:100],
+            "level": str(row.get("level") or "").strip()[:100],
+            "segment": str(row.get("segment") or "").strip()[:100],
+            "email": email[:200],
+            "wechat": str(row.get("wechat") or "").strip()[:100],
+            "employee_id": str(row.get("employee_id") or "").strip()[:100],
+        })
+
+    items = add_participant_rows(key, project_id, cleaned)
+    return {
+        "created": len(items),
+        "items": items,
+        "errors": errors,
+        "duplicates": [],
+        "columns": {},
+    }
+
+
 @router.get("/assessment/surveys/{key}/links", summary="批量链接（含微信文案）")
 def api_links(key: str, request: Request, base_url: str | None = Query(None)):
     try:

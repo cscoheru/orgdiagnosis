@@ -87,6 +87,11 @@ def regenerate_scale(survey_key: str) -> dict:
     return {"scoring_model": scale, "scale_summary": summarize(scale)}
 
 
+def preview_roster(data: bytes, filename: str = "") -> dict:
+    """只解析、不落库；前端在预览表里编辑后再调 confirm。"""
+    return parse_roster(data, filename)
+
+
 def bulk_import_roster(survey_key: str, project_id: str, data: bytes,
                        filename: str = "") -> dict:
     """名单导入 + 批量建 participant（每人一个 invite_token）。"""
@@ -103,6 +108,9 @@ def bulk_import_roster(survey_key: str, project_id: str, data: bytes,
         "errors": parsed["errors"],
         "duplicates": parsed["duplicates"],
         "columns": parsed["columns"],
+        "rows": parsed["rows"],
+        "header_found": parsed.get("header_found", False),
+        "detected": parsed.get("detected", {}),
     }
 
 
@@ -361,6 +369,7 @@ def build_links(survey_key: str, base_url: str, anonymous: bool | None = None) -
             "key": participant.get("_key"),
             "name": p.get("name", ""),
             "department": p.get("department", ""),
+            "level": p.get("level", ""),
             "email": p.get("email", ""),
             "wechat": p.get("wechat", ""),
             "status": p.get("status", ""),

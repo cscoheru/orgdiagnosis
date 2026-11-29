@@ -16,7 +16,9 @@ from app.services.survey.uploads import ensure_archive_within_limit
 
 HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "name": ("姓名", "员工姓名", "名字", "人员姓名", "name", "employee name"),
-    "department": ("部门", "所属部门", "所属机构", "机构", "组织", "department", "dept"),
+    "department": ("部门", "所属部门", "所属机构", "机构", "组织", "片区", "区域", "department", "dept"),
+    "level": ("层级", "职级", "岗位层级", "岗位级别", "级别", "职务", "职位", "岗位", "level", "rank", "grade"),
+    "segment": ("序列", "条线", "分组", "类别", "segment", "series"),
     "email": ("邮箱", "电子邮箱", "邮件", "电子邮件", "email", "e-mail", "mail"),
     "wechat": ("微信", "微信号", "wechat", "weixin", "wx"),
     "employee_id": ("工号", "员工编号", "员工号", "编号", "employee id", "employee_id", "id"),
@@ -82,6 +84,70 @@ def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
     return _bounded_rows(csv.reader(io.StringIO(text)))
 
 
+def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
+    """无表头时按内容猜列：姓名、部门、层级。
+
+    保守策略：猜不出姓名就回退「第 1 列姓名、第 2 列部门」。前端会把检测结果
+    展示出来，用户可以在预览表里改列/改内容后再确认，所以这里宁可选错也要给出
+    一个可编辑的初稿，而不是直接拒绝导入。
+    """
+    sample = rows[:50]
+    if not sample:
+        return {}
+    width = max(len(r) for r in sample)
+    stats: list[dict[str, Any]] = []
+    for idx in range(width):
+        values = [str(r[idx]).strip() for r in sample if idx < len(r) and str(r[idx]).strip()]
+        if not values:
+            continue
+        distinct = len(set(values))
+        stats.append({
+            "idx": idx,
+            "n": len(values),
+            "distinct": distinct,
+            "uniq": distinct / len(values),
+            "avg": sum(len(v) for v in values) / len(values),
+            "cn": sum(1 for v in values if re.fullmatch(r"[一-龥·]{2,10}", v)) / len(values),
+            "num": sum(1 for v in values if re.fullmatch(r"\d+(\.\d+)?", v)) / len(values),
+        })
+    if not stats:
+        return {}
+
+    # 姓名：中文为主、长度 2–10、重复率低、不是纯数字
+    name_candidates = [
+        s for s in stats
+        if s["cn"] >= 0.6 and 1.5 <= s["avg"] <= 10 and s["uniq"] >= 0.5 and s["num"] < 0.5
+    ]
+    name_idx = max(name_candidates, key=lambda s: s["cn"] + s["uniq"])["idx"] if name_candidates else None
+
+    rest = [s for s in stats if s["idx"] != name_idx and s["n"] >= max(1, len(sample) // 3)]
+    categorical = [
+        s for s in rest
+        if 2 <= s["distinct"] <= max(10, int(len(sample) * 0.8)) and s["avg"] >= 1.5
+    ]
+    dept_idx = None
+    level_idx = None
+    if categorical:
+        # 部门标签通常更长、取值更多；层级标签更短、取值更少。
+        dept = max(categorical, key=lambda s: (s["avg"], s["distinct"]))
+        dept_idx = dept["idx"]
+        low = [
+            s for s in categorical
+            if s["idx"] != dept_idx and s["distinct"] <= max(10, int(len(sample) * 0.3))
+        ]
+        if low:
+            level_idx = min(low, key=lambda s: (s["avg"], s["distinct"]))["idx"]
+
+    mapping: dict[int, str] = {}
+    if name_idx is not None:
+        mapping[name_idx] = "name"
+    if dept_idx is not None:
+        mapping[dept_idx] = "department"
+    if level_idx is not None:
+        mapping[level_idx] = "level"
+    return mapping
+
+
 def parse_roster(data: bytes, filename: str = "") -> dict:
     """解析名单。
 
@@ -94,7 +160,7 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
     raw_rows = [r for r in raw_rows if any(str(c or "").strip() for c in r)]
     if not raw_rows:
         return {"rows": [], "errors": [{"row_no": 0, "reason": "文件为空"}],
-                "duplicates": [], "columns": {}}
+                "duplicates": [], "columns": {}, "header_found": False, "detected": {}}
 
     # 表头：第一行里至少要能认出一个已知列名
     header_map: dict[int, str] = {}
@@ -107,12 +173,15 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
         data_rows = raw_rows[1:]
         offset = 2
         columns = {field: _col_letter(idx) for idx, field in header_map.items()}
+        header_found = True
     else:
-        # 无表头：约定第 1 列姓名、第 2 列部门
-        header_map = {0: "name", 1: "department"}
+        header_map = _detect_headerless_columns(raw_rows)
+        if "name" not in header_map.values():
+            header_map = {0: "name", 1: "department"}
         data_rows = raw_rows
         offset = 1
-        columns = {"name": "A", "department": "B"}
+        columns = {field: _col_letter(idx) for idx, field in header_map.items()}
+        header_found = False
 
     if "name" not in header_map.values():
         return {
@@ -120,6 +189,8 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
             "errors": [{"row_no": 1, "reason": "未找到“姓名”列，请确认表头"}],
             "duplicates": [],
             "columns": columns,
+            "header_found": header_found,
+            "detected": columns,
         }
 
     parsed: list[dict] = []
@@ -143,7 +214,7 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
             continue
 
         record["row_no"] = row_no
-        for field in ("department", "email", "wechat", "employee_id"):
+        for field in ("department", "level", "segment", "email", "wechat", "employee_id"):
             record.setdefault(field, "")
 
         if record["email"] and not _looks_like_email(record["email"]):
@@ -166,6 +237,8 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
         "errors": errors,
         "duplicates": duplicates,
         "columns": columns,
+        "header_found": header_found,
+        "detected": columns,
     }
 
 

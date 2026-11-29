@@ -17,22 +17,35 @@ export default function AnonymousSurveyPage() {
   const [deviceId, setDeviceId] = useState<string | null>(null);
 
   // 终端唯一识别码：浏览器生成的随机 ID，用于断点续答与「同一手机只提交一次」。
-  // 不使用硬件指纹，避免采集可识别信息；清除浏览器数据后会视为新设备。
+  // 同时写入 localStorage 和第一方 cookie：localStorage 被清/隐私模式时 cookie
+  // 还能兜底；两者都没有才生成新 ID。不使用硬件指纹，不采集可识别信息。
   useEffect(() => {
+    const KEY = 'survey_device_id';
+    const readCookie = (): string => {
+      const match = document.cookie.split('; ').find((item) => item.startsWith(`${KEY}=`));
+      return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : '';
+    };
+    const writeCookie = (value: string) => {
+      const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${KEY}=${encodeURIComponent(value)}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+    };
+
+    let id = '';
     try {
-      const key = 'survey_device_id';
-      let id = localStorage.getItem(key);
-      if (!id) {
-        const raw = typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        id = raw.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-        localStorage.setItem(key, id);
-      }
-      setDeviceId(id);
-    } catch {
-      setDeviceId(`fallback${Date.now()}`);
+      id = localStorage.getItem(KEY) || '';
+    } catch { /* 隐私模式下 localStorage 不可用 */ }
+    if (!id) id = readCookie();
+    if (!id) {
+      const raw = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      id = raw.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
     }
+    try {
+      localStorage.setItem(KEY, id);
+    } catch { /* ignore */ }
+    writeCookie(id);
+    setDeviceId(id);
   }, []);
 
   useEffect(() => {
@@ -94,8 +107,18 @@ export default function AnonymousSurveyPage() {
       draftKey={`survey_draft_anon_${shareToken}_${deviceId}`}
       draftStorage="local"
       onSubmit={async (answers: SurveyAnswers, identity) => {
-        await submitAnonymousSurvey(shareToken, answers, identity, deviceId);
-        setSubmitted(true);
+        try {
+          await submitAnonymousSurvey(shareToken, answers, identity, deviceId);
+          setSubmitted(true);
+        } catch (e) {
+          // 服务端 409：本设备已经提交过。直接显示完成页，而不是停在表单上。
+          const message = e instanceof Error ? e.message : '';
+          if (message.includes('已完成')) {
+            setSubmitted(true);
+            return;
+          }
+          throw e;
+        }
       }}
     />
   );

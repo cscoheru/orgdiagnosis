@@ -2,6 +2,8 @@ import type {
   GenericPublicSurvey,
   ImportPreview,
   RosterImportResult,
+  RosterPreview,
+  RosterRow,
   ScoringModel,
   SurveyAnalysis,
   SurveyAnswers,
@@ -76,6 +78,20 @@ export async function regenerateScale(key: string) {
 
 export async function importRoster(key: string, file: File): Promise<RosterImportResult> {
   return uploadFetch<RosterImportResult>(`/api/v1/assessment/surveys/${key}/participants/import`, file);
+}
+
+export async function previewRoster(key: string, file: File): Promise<RosterPreview> {
+  return uploadFetch<RosterPreview>(`/api/v1/assessment/surveys/${key}/participants/import/preview`, file);
+}
+
+export async function confirmRoster(
+  key: string,
+  rows: RosterRow[],
+): Promise<RosterImportResult> {
+  return jsonFetch<RosterImportResult>(
+    `/api/v1/assessment/surveys/${key}/participants/import/confirm`,
+    { method: 'POST', body: JSON.stringify({ rows }) },
+  );
 }
 
 export async function getSurveyLinks(key: string, baseUrl?: string): Promise<SurveyLinks> {

@@ -830,6 +830,7 @@ META_MODELS = [
             {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
             {"field_name": "name", "field_type": "string", "is_required": True, "description": "参与者姓名"},
             {"field_name": "department", "field_type": "string", "is_required": False, "description": "部门"},
+            {"field_name": "level", "field_type": "string", "is_required": False, "description": "层级/职级"},
             {"field_name": "invite_token", "field_type": "string", "is_required": True, "description": "唯一邀请令牌"},
             {"field_name": "response_key", "field_type": "string", "is_required": False, "description": "关联作答_key"},
             {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["invited", "in_progress", "completed"], "default_value": "invited", "description": "参与状态"},

@@ -153,18 +153,42 @@ export interface GenericPublicSurvey {
   collect_identity: SurveyIdentityField[];
 }
 
+export interface RosterRow {
+  row_no?: number;
+  name: string;
+  department?: string;
+  level?: string;
+  segment?: string;
+  email?: string;
+  wechat?: string;
+  employee_id?: string;
+}
+
+export interface RosterPreview {
+  rows: RosterRow[];
+  errors: Array<{ row_no: number; reason: string }>;
+  duplicates: Array<{ name: string; department: string; rows: number[] }>;
+  columns: Record<string, string>;
+  header_found: boolean;
+  detected: Record<string, string>;
+}
+
 export interface RosterImportResult {
   created: number;
   items: unknown[];
   errors: Array<{ row_no: number; reason: string }>;
   duplicates: Array<{ name: string; department: string; rows: number[] }>;
   columns: Record<string, string>;
+  rows?: RosterRow[];
+  header_found?: boolean;
+  detected?: Record<string, string>;
 }
 
 export interface SurveyLinkItem {
   key: string;
   name: string;
   department: string;
+  level?: string;
   email: string;
   wechat: string;
   status: string;

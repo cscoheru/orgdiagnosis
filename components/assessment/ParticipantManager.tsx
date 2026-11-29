@@ -99,6 +99,7 @@ export default function ParticipantManager({ surveyId, participants, status, onR
               <tr className="border-b border-gray-100 bg-gray-50">
                 <th className="text-left px-4 py-2 text-gray-500 font-medium">姓名</th>
                 <th className="text-left px-4 py-2 text-gray-500 font-medium">部门</th>
+                <th className="text-left px-4 py-2 text-gray-500 font-medium">层级</th>
                 <th className="text-left px-4 py-2 text-gray-500 font-medium">状态</th>
                 <th className="text-right px-4 py-2 text-gray-500 font-medium">操作</th>
               </tr>
@@ -111,6 +112,7 @@ export default function ParticipantManager({ surveyId, participants, status, onR
                   <tr key={p._key} className="border-b border-gray-50 hover:bg-gray-50">
                     <td className="px-4 py-2 text-gray-800">{pp.name}</td>
                     <td className="px-4 py-2 text-gray-500">{pp.department || '-'}</td>
+                    <td className="px-4 py-2 text-gray-500">{pp.level || '-'}</td>
                     <td className="px-4 py-2">
                       <span className={`text-xs px-2 py-0.5 rounded-full ${sl.color}`}>{sl.label}</span>
                     </td>

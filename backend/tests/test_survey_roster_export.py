@@ -124,9 +124,10 @@ def test_xlsx_export_roundtrip():
     wb = load_workbook(io.BytesIO(to_xlsx(rows)))
     ws = wb.active
     assert ws["B1"].value == "姓名"
-    assert ws["G1"].value == "测评链接"
+    assert ws["D1"].value == "层级"
+    assert ws["H1"].value == "测评链接"
     assert ws["B2"].value == "张三"
-    assert ws["G2"].value == "https://x/survey/t"
+    assert ws["H2"].value == "https://x/survey/t"
     assert ws.freeze_panes == "A2"
 
 
@@ -175,3 +176,21 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"ERROR {name}: {type(exc).__name__}: {exc}")
     sys.exit(1 if failed else 0)
+
+
+def test_level_header_alias():
+    data = "姓名,片区,职级\n张三,华东,经理\n".encode()
+    result = parse_roster(data, "roster.csv")
+    assert result["header_found"] is True
+    assert result["rows"][0]["department"] == "华东"
+    assert result["rows"][0]["level"] == "经理"
+
+
+def test_headerless_detects_department_and_level():
+    data = "张三,销售部,经理\n李四,销售部,主管\n王五,生产部,员工\n".encode()
+    result = parse_roster(data, "roster.csv")
+    assert result["header_found"] is False
+    row = result["rows"][0]
+    assert row["name"] == "张三"
+    assert row["department"] == "销售部"
+    assert row["level"] == "经理"

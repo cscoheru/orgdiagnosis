@@ -155,6 +155,8 @@ export interface SurveyParticipant {
     project_id: string;
     name: string;
     department: string;
+    /** 名单导入的层级/职级 */
+    level?: string;
     invite_token: string;
     response_key: string | null;
     status: 'invited' | 'in_progress' | 'completed';
