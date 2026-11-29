@@ -47,7 +47,11 @@ class ObjectService:
         return isinstance(value, expected_type)
 
     def _validate_properties_against_meta(
-        self, model_key: str, properties: dict[str, Any]
+        self,
+        model_key: str,
+        properties: dict[str, Any],
+        *,
+        existing_properties: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         根据元模型校验属性
@@ -58,6 +62,10 @@ class ObjectService:
         3. 缺失 required 字段抛出 HTTP 400
         4. ENUM 字段校验值是否在 enum_options 中
         5. REFERENCE 字段校验目标对象是否存在
+
+        更新时要传 existing_properties：先与本次变更合并再校验，否则
+        「只改 status」会被当成缺了所有必填字段，而且会把未提交字段抹掉。
+        类型/枚举/引用只校验本次提交的字段，避免历史数据里的旧值挡住无关更新。
         """
         # 1. 读取元模型
         meta_model = self._meta_repo.get_by_model_key(model_key)
@@ -70,16 +78,17 @@ class ObjectService:
         # 2. 构建字段定义映射
         field_definitions = {f["field_name"]: f for f in meta_model.get("fields", [])}
 
-        # 3. 检查必填字段
+        # 3. 必填检查看合并后的完整对象：已有对象里有的必填字段算数
+        merged = {**(existing_properties or {}), **properties}
         for field_name, field_def in field_definitions.items():
             if field_def.get("is_required", False):
-                if field_name not in properties:
+                if field_name not in merged:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"必填字段 '{field_name}' 缺失",
                     )
 
-        # 4. 验证字段类型
+        # 4. 只校验本次提交的值。历史数据里的旧枚举/已删引用不应阻断无关更新。
         for field_name, value in properties.items():
             if field_name in field_definitions:
                 field_def = field_definitions[field_name]
@@ -120,13 +129,17 @@ class ObjectService:
                             detail=f"字段 '{field_name}' 引用的对象 '{target_id}' 不存在",
                         )
 
-        # 5. 白名单过滤 + 填充默认值
-        validated_properties = {}
+        # 5. 白名单过滤 + 填充默认值 + 保留已有的未声明字段
+        # 未声明字段可能是旧版本写入、元模型后来删掉的；更新时不能顺手清掉。
+        validated_properties: dict[str, Any] = {}
         for field_name, field_def in field_definitions.items():
-            if field_name in properties:
-                validated_properties[field_name] = properties[field_name]
+            if field_name in merged:
+                validated_properties[field_name] = merged[field_name]
             elif field_def.get("default_value") is not None:
                 validated_properties[field_name] = field_def["default_value"]
+        for field_name, value in (existing_properties or {}).items():
+            if field_name not in field_definitions:
+                validated_properties[field_name] = value
 
         return validated_properties
 
@@ -144,7 +157,7 @@ class ObjectService:
         return self._object_repo.create(doc)
 
     def update_object(self, key: str, data: ObjectUpdate) -> dict[str, Any]:
-        """更新对象实例"""
+        """更新对象实例（部分更新：未提交字段保留）。"""
         existing = self._object_repo.get_by_key(key)
         if existing is None:
             raise HTTPException(
@@ -153,7 +166,9 @@ class ObjectService:
             )
 
         validated_properties = self._validate_properties_against_meta(
-            existing["model_key"], data.properties
+            existing["model_key"],
+            data.properties,
+            existing_properties=existing.get("properties") or {},
         )
 
         return self._object_repo.update(key, {"properties": validated_properties})
