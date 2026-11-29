@@ -24,12 +24,17 @@ class SupabaseStorage:
     def __init__(self):
         self.url = settings.SUPABASE_URL
         self.key = settings.SUPABASE_ANON_KEY
-        self.headers = {
+        # legacy anon key 是 JWT（eyJ...），apikey 与 Authorization 都可以带；
+        # 新版 publishable / secret key（sb_publishable_ / sb_secret_）只能放在
+        # apikey 头，塞进 Authorization 会被网关当成无效 JWT 拒绝。
+        headers = {
             "apikey": self.key,
-            "Authorization": f"Bearer {self.key}",
             "Content-Type": "application/json",
-            "Prefer": "return=representation"
+            "Prefer": "return=representation",
         }
+        if self.key.startswith("eyJ"):
+            headers["Authorization"] = f"Bearer {self.key}"
+        self.headers = headers
 
     def is_configured(self) -> bool:
         """检查 Supabase 是否配置"""
