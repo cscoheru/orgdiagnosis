@@ -5,126 +5,105 @@
 -- USING (true) 的读写删策略；Supabase anon key 是公开的（会进浏览器 bundle），
 -- 这等于任何人都能通过 Supabase REST 直接读写客户项目数据。
 --
--- 本迁移恢复“只有项目属主可见”的策略。执行前请确认：
---   1. 后端不再用 anon key 直接访问这些表（当前项目数据在 SQLite，满足）；
---   2. 如仍有匿名 localStorage 项目依赖这些表，先迁移数据，否则会看不到旧行；
---   3. 执行后轮换 anon key（Supabase Dashboard → Settings → API）。
+-- 本迁移只处理实际存在的表（project_outlines/slides/exports 在当前库中不存在，
+-- 直接 DROP POLICY 会报 relation does not exist，所以用 DO 块按表存在性跳过）。
 --
--- 回滚：见文件末尾注释。
-
--- ── projects ─────────────────────────────────────────────
-DROP POLICY IF EXISTS "Allow read access" ON projects;
-DROP POLICY IF EXISTS "Allow insert access" ON projects;
-DROP POLICY IF EXISTS "Allow update access" ON projects;
-DROP POLICY IF EXISTS "Allow delete access" ON projects;
-
-CREATE POLICY "projects_select_own" ON projects
-    FOR SELECT USING (auth.uid() = created_by);
-CREATE POLICY "projects_insert_own" ON projects
-    FOR INSERT WITH CHECK (auth.uid() = created_by);
-CREATE POLICY "projects_update_own" ON projects
-    FOR UPDATE USING (auth.uid() = created_by)
-    WITH CHECK (auth.uid() = created_by);
-CREATE POLICY "projects_delete_own" ON projects
-    FOR DELETE USING (auth.uid() = created_by);
-
--- ── child tables ─────────────────────────────────────────
--- 子表通过 project_id 归属到 projects.created_by。
-DROP POLICY IF EXISTS "Allow requirements read" ON project_requirements;
-DROP POLICY IF EXISTS "Allow requirements insert" ON project_requirements;
-DROP POLICY IF EXISTS "Allow requirements update" ON project_requirements;
-DROP POLICY IF EXISTS "Allow requirements delete" ON project_requirements;
-DROP POLICY IF EXISTS "Allow outlines read" ON project_outlines;
-DROP POLICY IF EXISTS "Allow outlines insert" ON project_outlines;
-DROP POLICY IF EXISTS "Allow outlines update" ON project_outlines;
-DROP POLICY IF EXISTS "Allow outlines delete" ON project_outlines;
-DROP POLICY IF EXISTS "Allow slides read" ON project_slides;
-DROP POLICY IF EXISTS "Allow slides insert" ON project_slides;
-DROP POLICY IF EXISTS "Allow slides update" ON project_slides;
-DROP POLICY IF EXISTS "Allow slides delete" ON project_slides;
-DROP POLICY IF EXISTS "Allow exports read" ON project_exports;
-DROP POLICY IF EXISTS "Allow exports insert" ON project_exports;
-DROP POLICY IF EXISTS "Allow exports update" ON project_exports;
-DROP POLICY IF EXISTS "Allow exports delete" ON project_exports;
-
-CREATE POLICY "requirements_select_own" ON project_requirements FOR SELECT
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_requirements.project_id
-                     AND p.created_by = auth.uid()));
-CREATE POLICY "requirements_insert_own" ON project_requirements FOR INSERT
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_requirements.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "requirements_update_own" ON project_requirements FOR UPDATE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_requirements.project_id
-                     AND p.created_by = auth.uid()))
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_requirements.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "requirements_delete_own" ON project_requirements FOR DELETE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_requirements.project_id
-                     AND p.created_by = auth.uid()));
-
-CREATE POLICY "outlines_select_own" ON project_outlines FOR SELECT
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_outlines.project_id
-                     AND p.created_by = auth.uid()));
-CREATE POLICY "outlines_insert_own" ON project_outlines FOR INSERT
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_outlines.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "outlines_update_own" ON project_outlines FOR UPDATE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_outlines.project_id
-                     AND p.created_by = auth.uid()))
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_outlines.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "outlines_delete_own" ON project_outlines FOR DELETE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_outlines.project_id
-                     AND p.created_by = auth.uid()));
-
-CREATE POLICY "slides_select_own" ON project_slides FOR SELECT
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_slides.project_id
-                     AND p.created_by = auth.uid()));
-CREATE POLICY "slides_insert_own" ON project_slides FOR INSERT
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_slides.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "slides_update_own" ON project_slides FOR UPDATE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_slides.project_id
-                     AND p.created_by = auth.uid()))
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_slides.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "slides_delete_own" ON project_slides FOR DELETE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_slides.project_id
-                     AND p.created_by = auth.uid()));
-
-CREATE POLICY "exports_select_own" ON project_exports FOR SELECT
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_exports.project_id
-                     AND p.created_by = auth.uid()));
-CREATE POLICY "exports_insert_own" ON project_exports FOR INSERT
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_exports.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "exports_update_own" ON project_exports FOR UPDATE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_exports.project_id
-                     AND p.created_by = auth.uid()))
-    WITH CHECK (EXISTS (SELECT 1 FROM projects p
-                        WHERE p.id = project_exports.project_id
-                          AND p.created_by = auth.uid()));
-CREATE POLICY "exports_delete_own" ON project_exports FOR DELETE
-    USING (EXISTS (SELECT 1 FROM projects p
-                   WHERE p.id = project_exports.project_id
-                     AND p.created_by = auth.uid()));
-
+-- 执行位置：Supabase Dashboard → SQL Editor。
+-- 执行前建议先导出备份：Dashboard → Database → Backups，或 pg_dump。
+--
 -- 回滚：重新执行 20260321_fix_rls_for_anonymous.sql（不推荐，会恢复全开）。
+
+DO $$
+DECLARE
+  pol record;
+  child text;
+  children text[] := ARRAY[
+    'project_requirements',
+    'project_outlines',
+    'project_slides',
+    'project_exports'
+  ];
+BEGIN
+  -- ── projects：属主可见 ──────────────────────────────────
+  IF to_regclass('public.projects') IS NOT NULL THEN
+    EXECUTE 'ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY';
+
+    -- 先清掉所有旧策略（包括 Allow read/insert/update/delete）
+    FOR pol IN
+      SELECT policyname FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'projects'
+    LOOP
+      EXECUTE format('DROP POLICY %I ON public.projects', pol.policyname);
+    END LOOP;
+
+    EXECUTE 'CREATE POLICY projects_select_own ON public.projects
+             FOR SELECT USING (auth.uid() = created_by)';
+    EXECUTE 'CREATE POLICY projects_insert_own ON public.projects
+             FOR INSERT WITH CHECK (auth.uid() = created_by)';
+    EXECUTE 'CREATE POLICY projects_update_own ON public.projects
+             FOR UPDATE USING (auth.uid() = created_by)
+             WITH CHECK (auth.uid() = created_by)';
+    EXECUTE 'CREATE POLICY projects_delete_own ON public.projects
+             FOR DELETE USING (auth.uid() = created_by)';
+  END IF;
+
+  -- ── 子表：通过 project_id 归属到 projects.created_by ────
+  FOREACH child IN ARRAY children LOOP
+    IF to_regclass('public.' || child) IS NULL THEN
+      CONTINUE;
+    END IF;
+
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', child);
+
+    FOR pol IN
+      SELECT policyname FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = child
+    LOOP
+      EXECUTE format('DROP POLICY %I ON public.%I', pol.policyname, child);
+    END LOOP;
+
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR SELECT
+       USING (EXISTS (SELECT 1 FROM public.projects p
+                      WHERE p.id = public.%I.project_id
+                        AND p.created_by = auth.uid()))',
+      child || '_select_own', child, child
+    );
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR INSERT
+       WITH CHECK (EXISTS (SELECT 1 FROM public.projects p
+                           WHERE p.id = public.%I.project_id
+                             AND p.created_by = auth.uid()))',
+      child || '_insert_own', child, child
+    );
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR UPDATE
+       USING (EXISTS (SELECT 1 FROM public.projects p
+                      WHERE p.id = public.%I.project_id
+                        AND p.created_by = auth.uid()))
+       WITH CHECK (EXISTS (SELECT 1 FROM public.projects p
+                           WHERE p.id = public.%I.project_id
+                             AND p.created_by = auth.uid()))',
+      child || '_update_own', child, child, child
+    );
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR DELETE
+       USING (EXISTS (SELECT 1 FROM public.projects p
+                      WHERE p.id = public.%I.project_id
+                        AND p.created_by = auth.uid()))',
+      child || '_delete_own', child, child
+    );
+  END LOOP;
+END $$;
+
+-- 执行后验证（应只看到 *_own 策略）：
+-- SELECT tablename, policyname, cmd
+-- FROM pg_policies
+-- WHERE schemaname = 'public'
+--   AND tablename IN ('projects','project_requirements',
+--                     'project_outlines','project_slides','project_exports')
+-- ORDER BY tablename, policyname;
+--
+-- 再用 anon key 验证（应返回 []）：
+-- curl "$SUPABASE_URL/rest/v1/projects?select=id&limit=5" \
+--      -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"
