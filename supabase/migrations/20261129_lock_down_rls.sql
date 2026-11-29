@@ -37,14 +37,14 @@ BEGIN
     END LOOP;
 
     EXECUTE 'CREATE POLICY projects_select_own ON public.projects
-             FOR SELECT USING (auth.uid() = created_by)';
+             FOR SELECT USING (auth.uid()::text = created_by)';
     EXECUTE 'CREATE POLICY projects_insert_own ON public.projects
-             FOR INSERT WITH CHECK (auth.uid() = created_by)';
+             FOR INSERT WITH CHECK (auth.uid()::text = created_by)';
     EXECUTE 'CREATE POLICY projects_update_own ON public.projects
-             FOR UPDATE USING (auth.uid() = created_by)
-             WITH CHECK (auth.uid() = created_by)';
+             FOR UPDATE USING (auth.uid()::text = created_by)
+             WITH CHECK (auth.uid()::text = created_by)';
     EXECUTE 'CREATE POLICY projects_delete_own ON public.projects
-             FOR DELETE USING (auth.uid() = created_by)';
+             FOR DELETE USING (auth.uid()::text = created_by)';
   END IF;
 
   -- ── 子表：通过 project_id 归属到 projects.created_by ────
@@ -66,31 +66,31 @@ BEGIN
       'CREATE POLICY %I ON public.%I FOR SELECT
        USING (EXISTS (SELECT 1 FROM public.projects p
                       WHERE p.id = public.%I.project_id
-                        AND p.created_by = auth.uid()))',
+                        AND p.created_by = auth.uid()::text))',
       child || '_select_own', child, child
     );
     EXECUTE format(
       'CREATE POLICY %I ON public.%I FOR INSERT
        WITH CHECK (EXISTS (SELECT 1 FROM public.projects p
                            WHERE p.id = public.%I.project_id
-                             AND p.created_by = auth.uid()))',
+                             AND p.created_by = auth.uid()::text))',
       child || '_insert_own', child, child
     );
     EXECUTE format(
       'CREATE POLICY %I ON public.%I FOR UPDATE
        USING (EXISTS (SELECT 1 FROM public.projects p
                       WHERE p.id = public.%I.project_id
-                        AND p.created_by = auth.uid()))
+                        AND p.created_by = auth.uid()::text))
        WITH CHECK (EXISTS (SELECT 1 FROM public.projects p
                            WHERE p.id = public.%I.project_id
-                             AND p.created_by = auth.uid()))',
+                             AND p.created_by = auth.uid()::text))',
       child || '_update_own', child, child, child
     );
     EXECUTE format(
       'CREATE POLICY %I ON public.%I FOR DELETE
        USING (EXISTS (SELECT 1 FROM public.projects p
                       WHERE p.id = public.%I.project_id
-                        AND p.created_by = auth.uid()))',
+                        AND p.created_by = auth.uid()::text))',
       child || '_delete_own', child, child
     );
   END LOOP;
