@@ -31,6 +31,20 @@ def is_public_path(path: str) -> bool:
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 
 
+def auth_enabled() -> bool:
+    """鉴权是否开启。
+
+    显式配置优先；未配置时按运行模式决定：production 默认开启（fail-closed），
+    本地 demo 默认关闭，避免开发时每次都要登录。
+    """
+    raw = os.getenv("AUTH_ENABLED", "").strip().lower()
+    if raw in ("true", "1", "yes", "on"):
+        return True
+    if raw in ("false", "0", "no", "off"):
+        return False
+    return os.getenv("KERNEL_MODE", "demo").strip().lower() == "production"
+
+
 def _token_from_request(request: Request) -> str:
     cookie = request.cookies.get(admin_auth.SESSION_COOKIE, "")
     if cookie:
@@ -57,8 +71,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.method == "OPTIONS":
             return await call_next(request)
 
-        auth_enabled = os.getenv("AUTH_ENABLED", "false").lower() == "true"
-        if not auth_enabled:
+        auth_on = auth_enabled()
+        if not auth_on:
             return await call_next(request)
 
         # 启动时的 seed / 内部健康检查会直接请求 127.0.0.1:8000。

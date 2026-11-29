@@ -7,6 +7,28 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services import admin_auth  # noqa: E402
+from app.middleware.auth import auth_enabled  # noqa: E402
+
+
+def test_auth_enabled_fails_closed_in_production(monkeypatch):
+    """生产模式漏配 AUTH_ENABLED 时必须默认开启，而不是默默放行。"""
+    monkeypatch.delenv("AUTH_ENABLED", raising=False)
+    monkeypatch.setenv("KERNEL_MODE", "production")
+    assert auth_enabled() is True
+
+
+def test_auth_enabled_defaults_off_for_local_demo(monkeypatch):
+    monkeypatch.delenv("AUTH_ENABLED", raising=False)
+    monkeypatch.setenv("KERNEL_MODE", "demo")
+    assert auth_enabled() is False
+
+
+def test_auth_enabled_explicit_override(monkeypatch):
+    monkeypatch.setenv("KERNEL_MODE", "production")
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    assert auth_enabled() is False
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    assert auth_enabled() is True
 
 
 def test_password_and_session(tmp_path, monkeypatch):

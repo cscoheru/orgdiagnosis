@@ -12,7 +12,7 @@ import time
 from app.config import settings
 from app.api.router import api_router
 from app.models.schemas import HealthResponse
-from app.middleware.auth import AuthMiddleware
+from app.middleware.auth import AuthMiddleware, auth_enabled
 
 # Rate limiting（实例放在 app/rate_limit.py，路由模块共用同一个）
 from slowapi import _rate_limit_exceeded_handler
@@ -33,7 +33,15 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     logger.info(f"{settings.APP_NAME} v{settings.APP_VERSION} starting...")
     logger.info(f"Supabase: {'configured' if settings.SUPABASE_URL else 'not configured'}")
-    logger.info(f"Auth: {'ENABLED' if os.getenv('AUTH_ENABLED', 'false').lower() == 'true' else 'DISABLED (set AUTH_ENABLED=true to enable)'}")
+    auth_on = auth_enabled()
+    if auth_on and not os.getenv("AUTH_SECRET", "").strip():
+        # 生产漏配 AUTH_SECRET 时绝不能“先起来再说”：登录会 500，
+        # 而所有会话校验都失效。宁可启动失败，让部署当场暴露。
+        raise RuntimeError(
+            "AUTH_SECRET 未配置：已启用鉴权，拒绝启动。"
+            "请在 backend/.env 设置 AUTH_SECRET，或显式设 AUTH_ENABLED=false（仅限本地）。"
+        )
+    logger.info(f"Auth: {'ENABLED' if auth_on else 'DISABLED (local/demo only)'}")
 
     # 初始化内核数据库
     from app.kernel.database import init_kernel_db, close_kernel_db, get_db

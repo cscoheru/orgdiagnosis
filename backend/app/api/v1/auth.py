@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.rate_limit import limiter
 from app.services import admin_auth
+from app.middleware.auth import auth_enabled
 
 router = APIRouter(tags=["认证"])
 
@@ -34,7 +35,8 @@ def login(request: Request, payload: LoginPayload):
         token,
         max_age=admin_auth.SESSION_DAYS * 86400,
         httponly=True,
-        secure=True,
+        # 生产必须 true；本地 http://localhost 调试可显式设 AUTH_COOKIE_SECURE=false
+        secure=os.getenv("AUTH_COOKIE_SECURE", "true").strip().lower() != "false",
         samesite="lax",
         path="/",
     )
@@ -54,6 +56,6 @@ def me(request: Request):
     if username:
         return {"username": username}
     # 本地开发关闭鉴权时，前端守卫不应把页面重定向到登录页
-    if os.getenv("AUTH_ENABLED", "false").lower() != "true":
+    if not auth_enabled():
         return {"username": "dev"}
     raise HTTPException(401, "未登录")
