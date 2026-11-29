@@ -226,3 +226,27 @@ def test_header_row_without_name_detects_by_content():
     assert result["errors"] == []
     assert result["rows"][0]["name"] == "张三"
     assert result["rows"][0]["zone"] == "华东片区"
+
+
+def test_multi_block_xlsx_with_merged_cells():
+    """一个 sheet 里多块表 + 合并单元格（对象类别跨多行）要按块解析。"""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["对象类别", "工号", "人员", "片区"])
+    ws.append(["片区经理代表", 1, "张三", "华东片区"])
+    ws.append([None, 2, "李四", "华南片区"])
+    ws.merge_cells("A2:A3")
+    ws.append([])
+    ws.append(["对象类别", "工号", "姓名", "部门"])
+    ws.append(["职能管理者", 3, "王五", "人资部"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    result = parse_roster(buf.getvalue(), "multi.xlsx")
+    assert [row["name"] for row in result["rows"]] == ["张三", "李四", "王五"]
+    assert result["rows"][0]["level"] == "片区经理代表"
+    assert result["rows"][1]["level"] == "片区经理代表"
+    assert result["rows"][0]["zone"] == "华东片区"
+    assert result["rows"][2]["department"] == "人资部"

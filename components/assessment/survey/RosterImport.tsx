@@ -125,6 +125,9 @@ export default function RosterImport({ surveyKey, onImported }: Props) {
               {preview.header_found ? '已识别表头' : '未识别表头，已按内容猜列，请核对'}
             </span>
             <span className="text-gray-400">共 {rows.length} 行</span>
+            {preview.sheet_name && (
+              <span className="text-gray-400">工作表：{preview.sheet_name}</span>
+            )}
             {Object.keys(preview.columns).length > 0 && (
               <span className="text-gray-400">
                 列映射：{Object.entries(preview.columns).map(([field, col]) => `${field} ← ${col}`).join('，')}

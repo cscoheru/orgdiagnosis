@@ -174,6 +174,8 @@ export interface RosterPreview {
   header_found: boolean;
   detected: Record<string, string>;
   warnings?: string[];
+  sheet_name?: string;
+  sheets?: string[];
 }
 
 export interface RosterImportResult {

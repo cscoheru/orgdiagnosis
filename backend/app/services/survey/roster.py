@@ -1,9 +1,13 @@
 """名单导入：把 .xlsx / .csv 解析成 Assessment_Participant 的字段。
 
-客户给的名单几乎从来不是规范表头：可能是“姓名/部门”，也可能是
-“员工姓名/所属机构/邮箱地址”，还可能第一行就是数据。所以这里做三件事：
-表头别名归一、缺失姓名行报错而不是静默丢弃、重复姓名给出可解释的提示
-而不是自动合并（两个人同名同部门是真实存在的）。
+客户名单经常不是一张扁平表：一个 sheet 里可能有多块表、每块自己的表头，
+表头上方有合并标题，列名带括号/后缀，关键列还可能是合并单元格。这里的策略是：
+
+1. 按「块」解析：任何一行只要认出 >=2 个字段就视为新表头，后续行按该表头解析；
+2. 合并单元格的值向下填充（对象类别、建议场次这类跨多行的列才不会丢）；
+3. 表头关键字用包含匹配，认不出姓名列时按内容兜底；
+4. 多 sheet 时逐表试解析，选数据最完整的那张；
+5. 永远返回可编辑的预览行，不因为格式不标准直接拒绝。
 """
 from __future__ import annotations
 
@@ -15,10 +19,10 @@ from typing import Any
 from app.services.survey.uploads import ensure_archive_within_limit
 
 HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "name": ("姓名", "名字", "人员姓名", "员工姓名", "填表人", "受访者", "被调查人", "被评价人", "name"),
+    "name": ("姓名", "名字", "人员姓名", "员工姓名", "填表人", "受访者", "被调查人", "被评价人", "人员", "name"),
     "department": ("部门", "所属部门", "机构", "组织", "单位", "department", "dept"),
     "zone": ("片区", "区域", "战区", "zone"),
-    "level": ("层级", "职级", "级别", "岗位层级", "岗位级别", "职务", "职位", "岗位", "level", "rank", "grade"),
+    "level": ("对象类别", "层级", "职级", "级别", "岗位层级", "岗位级别", "职务", "职位", "岗位", "level", "rank", "grade"),
     "segment": ("序列", "条线", "分组", "类别", "segment", "series"),
     "employee_id": ("工号", "员工号", "员工编号", "编号", "编码", "工牌", "employee id", "employee_id"),
     "phone": ("手机", "电话", "联系方式", "联系电话", "手机号", "mobile", "phone", "tel"),
@@ -27,10 +31,8 @@ HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 MAX_ROSTER_ROWS = 2000
-# Raw-row ceiling including blank and decorative rows. Streaming with a cap
-# instead of materialising the sheet: a 100k-row xlsx would otherwise be built
-# into a list of lists before the row limit was ever checked.
 MAX_RAW_ROWS = 10_000
+RECORD_FIELDS = ("department", "zone", "level", "segment", "phone", "email", "wechat", "employee_id")
 
 
 def _bounded_rows(iterator, limit: int = MAX_RAW_ROWS) -> list[list[Any]]:
@@ -43,17 +45,12 @@ def _bounded_rows(iterator, limit: int = MAX_RAW_ROWS) -> list[list[Any]]:
 
 
 def _norm(text: Any) -> str:
-    """表头归一：去空白、去必填星号、转小写。"""
     raw = str(text or "").strip().lower()
     return re.sub(r"[\s\*＊:：]", "", raw)
 
 
 def _match_header(cell: Any) -> str | None:
-    """表头关键字匹配。
-
-    客户表头经常带后缀/括号（「姓名（必填）」「所属片区/区域」「联系方式」），
-    精确相等会漏掉。这里用「关键字包含」：只要表头里出现该字段的关键词就认。
-    """
+    """表头关键字匹配：包含即可，兼容「姓名（必填）」「所属片区」等写法。"""
     norm = _norm(cell)
     if not norm:
         return None
@@ -64,35 +61,40 @@ def _match_header(cell: Any) -> str | None:
     return None
 
 
-def _find_header_row(rows: list[list[Any]]) -> tuple[int | None, dict[int, str]]:
-    """在前 10 行里找表头行：至少认出 2 列，或至少认出姓名列。
-
-    名单上方经常有「XX公司员工名单」这种合并标题行，不能只看第一行。
-    """
-    for idx, row in enumerate(rows[:10]):
-        mapping: dict[int, str] = {}
-        for col, cell in enumerate(row):
-            field = _match_header(cell)
-            if field and field not in mapping.values():
-                mapping[col] = field
-        if len(mapping) >= 2 or "name" in mapping.values():
-            return idx, mapping
-    return None, {}
+def _header_mapping(row: list[Any]) -> dict[int, str]:
+    """一行里能认出哪些字段；同一个字段只取第一列。"""
+    mapping: dict[int, str] = {}
+    for col, cell in enumerate(row):
+        field = _match_header(cell)
+        if field and field not in mapping.values():
+            mapping[col] = field
+    return mapping
 
 
-def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
+def _read_sheets(data: bytes, filename: str) -> dict[str, list[list[Any]]]:
     lower = (filename or "").lower()
     if lower.endswith(".xls"):
-        # openpyxl 读不了 BIFF 老格式；不提前挡住的话会掉进 CSV 分支报编码错误
         raise ValueError("旧版 .xls 暂不支持，请在 Excel 中另存为 .xlsx 后重试")
     if lower.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
 
         ensure_archive_within_limit(data)
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        wb = load_workbook(io.BytesIO(data), read_only=False, data_only=True)
         try:
-            ws = wb.active
-            return _bounded_rows(ws.iter_rows(values_only=True))
+            sheets: dict[str, list[list[Any]]] = {}
+            for ws in wb.worksheets:
+                if ws.max_row and ws.max_row > MAX_RAW_ROWS:
+                    raise ValueError(f"名单超过 {MAX_RAW_ROWS} 行，请分批导入")
+                rows = [[cell.value for cell in row] for row in ws.iter_rows()]
+                # 合并单元格只有左上角有值；名单里「对象类别/建议场次」常跨多行，
+                # 这里把合并值填到整个区域的矩阵副本里，后续行才拿得到。
+                for merge in list(ws.merged_cells.ranges):
+                    value = ws.cell(row=merge.min_row, column=merge.min_col).value
+                    for r in range(merge.min_row - 1, min(merge.max_row, len(rows))):
+                        for c in range(merge.min_col - 1, min(merge.max_col, len(rows[r]))):
+                            rows[r][c] = value
+                sheets[ws.title] = rows
+            return sheets
         finally:
             wb.close()
 
@@ -105,17 +107,12 @@ def _read_rows(data: bytes, filename: str) -> list[list[Any]]:
     else:
         raise ValueError("无法识别文件编码，请另存为 UTF-8 或 xlsx 后重试")
 
-    return _bounded_rows(csv.reader(io.StringIO(text)))
+    return {"CSV": _bounded_rows(csv.reader(io.StringIO(text)))}
 
 
 def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
-    """无表头时按内容猜列：姓名、部门、层级。
-
-    保守策略：猜不出姓名就回退「第 1 列姓名、第 2 列部门」。前端会把检测结果
-    展示出来，用户可以在预览表里改列/改内容后再确认，所以这里宁可选错也要给出
-    一个可编辑的初稿，而不是直接拒绝导入。
-    """
-    sample = rows[:50]
+    """无表头时按内容猜列：姓名、部门、层级。"""
+    sample = [r for r in rows if any(str(c or "").strip() for c in r)][:50]
     if not sample:
         return {}
     width = max(len(r) for r in sample)
@@ -137,7 +134,6 @@ def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
     if not stats:
         return {}
 
-    # 姓名：中文为主、长度 2–10、重复率低、不是纯数字
     name_candidates = [
         s for s in stats
         if s["cn"] >= 0.6 and 1.5 <= s["avg"] <= 10 and s["uniq"] >= 0.5 and s["num"] < 0.5
@@ -152,7 +148,6 @@ def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
     dept_idx = None
     level_idx = None
     if categorical:
-        # 部门标签通常更长、取值更多；层级标签更短、取值更少。
         dept = max(categorical, key=lambda s: (s["avg"], s["distinct"]))
         dept_idx = dept["idx"]
         low = [
@@ -173,7 +168,6 @@ def _detect_headerless_columns(rows: list[list[Any]]) -> dict[int, str]:
 
 
 def _detect_name_column(rows: list[list[Any]]) -> int | None:
-    """在给定行里按内容找最像姓名的一列。"""
     mapping = _detect_headerless_columns(rows)
     for idx, field in mapping.items():
         if field == "name":
@@ -181,90 +175,94 @@ def _detect_name_column(rows: list[list[Any]]) -> int | None:
     return None
 
 
-def parse_roster(data: bytes, filename: str = "") -> dict:
-    """解析名单。
+def _parse_rows(rows: list[list[Any]]) -> dict:
+    """按块解析一张表。
 
-    返回 {"rows": [{name, department, email, wechat, employee_id, row_no}],
-          "errors": [{"row_no": n, "reason": "..."}],
-          "duplicates": [{"name":..., "department":..., "rows": [n, m]}],
-          "columns": {"name": "A", ...}}
+    先把「表头 + 后续数据」切成块，再逐块解析：不同块可以有不同列，
+    合并单元格已经在读取阶段填好值。
     """
-    raw_rows = _read_rows(data, filename)
-    raw_rows = [r for r in raw_rows if any(str(c or "").strip() for c in r)]
-    if not raw_rows:
-        return {"rows": [], "errors": [{"row_no": 0, "reason": "文件为空"}],
-                "duplicates": [], "columns": {}, "header_found": False, "detected": {}, "warnings": []}
+    blocks: list[dict[str, Any]] = []
+    columns: dict[str, str] = {}
+    header_found = False
+    current: dict[str, Any] | None = None
 
-    # 表头：在前 10 行里找，允许上方有合并标题行；认不出姓名列时按内容兜底
-    header_idx, header_map = _find_header_row(raw_rows)
-    if header_idx is not None:
-        data_rows = raw_rows[header_idx + 1:]
-        offset = header_idx + 2
-        header_found = True
-        if "name" not in header_map.values():
-            name_idx = _detect_name_column(data_rows)
-            if name_idx is not None and name_idx not in header_map:
-                header_map[name_idx] = "name"
-        columns = {field: _col_letter(idx) for idx, field in header_map.items()}
-    else:
-        header_map = _detect_headerless_columns(raw_rows)
-        if "name" not in header_map.values():
-            name_idx = _detect_name_column(raw_rows)
-            if name_idx is not None:
-                header_map[name_idx] = "name"
-        if "name" not in header_map.values():
-            header_map = {0: "name", 1: "department"}
-        data_rows = raw_rows
-        offset = 1
-        columns = {field: _col_letter(idx) for idx, field in header_map.items()}
-        header_found = False
-
-    warnings: list[str] = []
-    has_name_column = "name" in header_map.values()
-    if not has_name_column:
-        warnings.append("未识别到姓名列，请在预览里补填姓名或调整表头后重新上传")
+    for index, row in enumerate(rows):
+        if not any(str(cell or "").strip() for cell in row):
+            continue
+        mapping = _header_mapping(row)
+        if len(mapping) >= 2:
+            header_found = True
+            current = {"map": mapping, "rows": []}
+            blocks.append(current)
+            for col, field in mapping.items():
+                columns.setdefault(field, _col_letter(col))
+            continue
+        if current is not None:
+            current["rows"].append((index + 1, row))
 
     parsed: list[dict] = []
     errors: list[dict] = []
     seen: dict[tuple[str, str], list[int]] = {}
+    warnings: list[str] = []
 
-    for idx, row in enumerate(data_rows):
-        row_no = idx + offset
-        record: dict[str, Any] = {}
-        for col_idx, field in header_map.items():
-            value = row[col_idx] if col_idx < len(row) else None
-            text = str(value).strip() if value is not None else ""
-            # 数值型工号会被 openpyxl 读成 int/float，去掉尾随 .0
-            if field == "employee_id" and text.endswith(".0"):
-                text = text[:-2]
-            record[field] = text
+    if not header_found:
+        fallback = _detect_headerless_columns(rows)
+        if "name" not in fallback.values():
+            name_idx = _detect_name_column(rows)
+            if name_idx is not None:
+                fallback[name_idx] = "name"
+        if not fallback:
+            fallback = {0: "name", 1: "department"}
+        blocks = [{"map": fallback, "rows": [(i + 1, r) for i, r in enumerate(rows)
+                                             if any(str(c or "").strip() for c in r)]}]
+        columns = {field: _col_letter(idx) for idx, field in fallback.items()}
+        warnings.append("未识别到明确表头，已按内容猜列，请在预览里核对")
 
-        record.setdefault("name", "")
-        name = record.get("name", "")
-        if not name:
-            errors.append({"row_no": row_no, "reason": "姓名为空"})
-            if has_name_column:
-                # 有姓名列但这一行空：视为噪声行，跳过
-                continue
-            # 没识别到姓名列：保留行，让用户在预览里补/改
+    for block in blocks:
+        mapping = dict(block["map"])
+        block_rows = block["rows"]
+        if "name" not in mapping.values() and block_rows:
+            name_idx = _detect_name_column([r for _, r in block_rows])
+            if name_idx is not None and name_idx not in mapping:
+                mapping[name_idx] = "name"
+                columns.setdefault("name", _col_letter(name_idx))
+        has_name_column = "name" in mapping.values()
 
-        record["row_no"] = row_no
-        for field in ("department", "zone", "level", "segment", "phone", "email", "wechat", "employee_id"):
-            record.setdefault(field, "")
+        for row_no, row in block_rows:
+            record: dict[str, Any] = {"row_no": row_no}
+            for col, field in mapping.items():
+                value = row[col] if col < len(row) else None
+                text = str(value).strip() if value is not None else ""
+                if field == "employee_id" and text.endswith(".0"):
+                    text = text[:-2]
+                record[field] = text
 
-        if record["email"] and not _looks_like_email(record["email"]):
-            errors.append({"row_no": row_no, "reason": f"邮箱格式异常：{record['email']}"})
-            record["email"] = ""
+            record.setdefault("name", "")
+            name = record.get("name", "")
+            if not name:
+                errors.append({"row_no": row_no, "reason": "姓名为空"})
+                if has_name_column:
+                    continue
 
-        parsed.append(record)
-        seen.setdefault((name, record["department"]), []).append(row_no)
-        if len(parsed) > MAX_ROSTER_ROWS:
-            raise ValueError(f"名单超过 {MAX_ROSTER_ROWS} 人，请分批导入")
+            for field in RECORD_FIELDS:
+                record.setdefault(field, "")
+            if record["email"] and not _looks_like_email(record["email"]):
+                errors.append({"row_no": row_no, "reason": f"邮箱格式异常：{record['email']}"})
+                record["email"] = ""
+
+            parsed.append(record)
+            if name:
+                seen.setdefault((name, record.get("department") or record.get("zone") or ""), []).append(row_no)
+            if len(parsed) > MAX_ROSTER_ROWS:
+                raise ValueError(f"名单超过 {MAX_ROSTER_ROWS} 人，请分批导入")
+
+    if header_found and "name" not in columns:
+        warnings.append("未识别到姓名列，请在预览里补填姓名或调整表头后重新上传")
 
     duplicates = [
-        {"name": name, "department": dept, "rows": rows}
-        for (name, dept), rows in seen.items()
-        if len(rows) > 1
+        {"name": name, "department": dept, "rows": row_numbers}
+        for (name, dept), row_numbers in seen.items()
+        if len(row_numbers) > 1
     ]
 
     return {
@@ -276,6 +274,34 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
         "detected": columns,
         "warnings": warnings,
     }
+
+
+def parse_roster(data: bytes, filename: str = "", sheet_name: str | None = None) -> dict:
+    """解析名单；多 sheet 时选数据最完整的一张，也可显式指定 sheet。"""
+    sheets = _read_sheets(data, filename)
+    if not sheets:
+        return {
+            "rows": [], "errors": [{"row_no": 0, "reason": "文件为空"}],
+            "duplicates": [], "columns": {}, "header_found": False,
+            "detected": {}, "warnings": [], "sheet_name": "", "sheets": [],
+        }
+
+    if sheet_name and sheet_name in sheets:
+        chosen = sheet_name
+        result = _parse_rows(sheets[sheet_name])
+    else:
+        best: tuple[int, str, dict] | None = None
+        for name, rows in sheets.items():
+            candidate = _parse_rows(rows)
+            score = len(candidate["rows"]) + 5 * len(candidate["columns"]) + (50 if candidate["header_found"] else 0)
+            if best is None or score > best[0]:
+                best = (score, name, candidate)
+        assert best is not None
+        _, chosen, result = best
+
+    result["sheet_name"] = chosen
+    result["sheets"] = list(sheets.keys())
+    return result
 
 
 def _looks_like_email(value: str) -> bool:

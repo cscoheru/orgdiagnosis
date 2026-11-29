@@ -467,7 +467,7 @@ function TrackingView({
           <p className="text-xs text-gray-400 mb-3">
             {anonymous
               ? '片区来自作答中的「您所在的片区是」；分母需导入名单后才可计算。'
-              : '片区取名单中的部门字段；完成率 = 已完成人数 / 该片区总人数。'}
+              : '片区优先取名单里的「片区」字段，没有则用「部门」；完成率 = 已完成人数 / 该片区总人数。'}
           </p>
           <div className="space-y-3">
             {zoneEntries.map(([zone, d]) => {
