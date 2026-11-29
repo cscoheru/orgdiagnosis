@@ -5,7 +5,7 @@ Provides REST API for project-based report generation workflow.
 Uses SQLite storage for reliability.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
@@ -133,10 +133,14 @@ class TriggerExportRequest(BaseModel):
 # Helper Functions
 # ============================================================
 
-async def get_current_user_id() -> str:
-    """Get current user ID from auth context."""
-    # For now, return anonymous user
-    return "anonymous-user"
+async def get_current_user_id(http_request: Request) -> str:
+    """当前登录用户；鉴权关闭的本地开发回退到 anonymous-user。
+
+    项目表里已有两批历史数据（created_by='anonymous' / 'anonymous-user'）。
+    当前只有一个管理员角色，列表先不做归属过滤，避免老项目集体消失；
+    这里先把真实用户名写进去，等角色/成员表落地后再收紧。
+    """
+    return getattr(http_request.state, "user_id", None) or "anonymous-user"
 
 
 # ============================================================
@@ -144,10 +148,10 @@ async def get_current_user_id() -> str:
 # ============================================================
 
 @router.post("/")
-async def create_project(request: CreateProjectRequest):
+async def create_project(request: CreateProjectRequest, http_request: Request):
     """Create a new project."""
     try:
-        user_id = await get_current_user_id()
+        user_id = await get_current_user_id(http_request)
 
         # Validate selected_modules
         if request.selected_modules:
@@ -179,14 +183,13 @@ async def create_project(request: CreateProjectRequest):
 @router.get("/")
 async def list_projects(
     status: Optional[str] = None,
-    limit: int = 20,
+    limit: int = 100,
     offset: int = 0
 ):
-    """List projects for current user."""
+    """List projects. 当前单管理员角色，先不做归属过滤，避免历史项目消失。"""
     try:
-        user_id = await get_current_user_id()
         projects, total = project_store.list_projects(
-            user_id=user_id,
+            user_id=None,
             status=status,
             limit=limit,
             offset=offset
@@ -239,14 +242,42 @@ async def update_project(project_id: str, request: UpdateProjectRequest):
 
 @router.delete("/{project_id}")
 async def delete_project(project_id: str):
-    """Delete a project (cascades to all related data)."""
+    """删除项目及全部关联数据（SQLite + Arango）。
+
+    有已提交作答的项目直接拒绝：那是不可逆的客户数据，必须先显式处理
+    问卷/导出，而不是点一下项目删除就一起消失。
+    """
     try:
+        project = project_store.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        from app.kernel.database import get_db
+        from app.repositories.object_repo import ObjectRepository
+
+        repo = ObjectRepository(get_db())
+        submitted = repo.find_by_properties(
+            "Assessment_Response",
+            {"project_id": project_id, "status": "submitted"},
+            limit=1,
+        )
+        if submitted:
+            raise HTTPException(
+                status_code=409,
+                detail="该项目已有提交的作答，不能直接删除。请先导出作答并删除相关问卷，或将项目归档。",
+            )
+
+        removed_objects = repo.delete_by_project_id(project_id)
         success = project_store.delete_project(project_id)
 
         if not success:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        return {"success": True, "message": "Project deleted"}
+        return {
+            "success": True,
+            "message": "Project deleted",
+            "deleted_objects": removed_objects,
+        }
 
     except HTTPException:
         raise
@@ -320,8 +351,7 @@ async def get_requirement(project_id: str):
 async def get_project_stats():
     """Get project statistics for dashboard."""
     try:
-        user_id = await get_current_user_id()
-        stats = project_store.get_stats(user_id)
+        stats = project_store.get_stats(None)
 
         return {
             "success": True,
@@ -336,8 +366,7 @@ async def get_project_stats():
 async def check_draft_projects():
     """Check if user has any draft projects to recover."""
     try:
-        user_id = await get_current_user_id()
-        draft = project_store.check_draft(user_id)
+        draft = project_store.check_draft(None)
 
         return {
             "success": True,
@@ -458,7 +487,7 @@ class CreateDeliverableRequest(BaseModel):
 
 @router.post("/{project_id}/deliverables")
 async def create_project_deliverable(
-    project_id: str, request: CreateDeliverableRequest
+    project_id: str, request: CreateDeliverableRequest, http_request: Request
 ):
     """Create a deliverable for a project via kernel."""
     try:
@@ -466,7 +495,7 @@ async def create_project_deliverable(
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        user_id = await get_current_user_id()
+        user_id = await get_current_user_id(http_request)
         _, obj_service, _ = _get_kernel_services()
         deliverable = obj_service.create_object("Deliverable", {
             "title": request.title,

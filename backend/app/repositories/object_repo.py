@@ -144,6 +144,45 @@ class ObjectRepository:
         except Exception as e:
             raise handle_arango_error(e)
 
+    def delete_by_project_id(self, project_id: str) -> int:
+        """删除项目下的全部内核对象及其关系边，返回删除的对象数。
+
+        项目删除必须走这里：按 model_key 逐个 list 再过滤会被默认 limit
+        截断，留下孤儿；直接按 project_id 走 AQL 才能一次清干净。
+        """
+        try:
+            ids = list(self._db.aql.execute(
+                """
+                FOR doc IN @@collection
+                FILTER doc.properties.project_id == @project_id
+                RETURN doc._id
+                """,
+                bind_vars={"@collection": COLLECTION_NAME, "project_id": project_id},
+            ))
+            if not ids:
+                return 0
+            # 先删边，避免 _from/_to 指向已删除对象留下悬空关系
+            self._db.aql.execute(
+                """
+                FOR rel IN sys_relations
+                FILTER rel._from IN @ids OR rel._to IN @ids
+                REMOVE rel IN sys_relations
+                """,
+                bind_vars={"ids": ids},
+            )
+            removed = list(self._db.aql.execute(
+                """
+                FOR doc IN @@collection
+                FILTER doc._id IN @ids
+                REMOVE doc IN @@collection
+                RETURN OLD._key
+                """,
+                bind_vars={"@collection": COLLECTION_NAME, "ids": ids},
+            ))
+            return len(removed)
+        except Exception as e:
+            raise handle_arango_error(e)
+
     def delete(self, key: str) -> bool:
         """删除对象"""
         try:

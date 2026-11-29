@@ -21,6 +21,8 @@ def get_db():
     """Get database connection with context manager."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # 项目删除/文件夹删除依赖 ON DELETE CASCADE；SQLite 默认不启用外键。
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
     finally:
@@ -334,12 +336,54 @@ class ProjectStore:
         return self.get_project(project_id)
 
     def delete_project(self, project_id: str) -> bool:
-        """Delete a project."""
+        """删除项目及其在本库里的全部关联数据。
+
+        SQLite 的外键只在开启 PRAGMA 的连接上生效，而且 files_search 是 FTS
+        虚拟表、没有外键。这里显式清理，避免删完项目留下孤儿文件/搜索索引。
+        内核对象（问卷/作答/绩效等）不在这张库，由 API 层先删。
+        """
         with get_db() as conn:
             cursor = conn.cursor()
+            tables = {
+                row["name"]
+                for row in cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+
+            if "files_search" in tables and "files" in tables and "folders" in tables:
+                cursor.execute(
+                    """
+                    DELETE FROM files_search
+                    WHERE file_id IN (
+                        SELECT f.id FROM files f
+                        JOIN folders fo ON fo.id = f.folder_id
+                        WHERE fo.project_id = ?
+                    )
+                    """,
+                    (project_id,),
+                )
+            if "files" in tables and "folders" in tables:
+                cursor.execute(
+                    "DELETE FROM files WHERE folder_id IN "
+                    "(SELECT id FROM folders WHERE project_id = ?)",
+                    (project_id,),
+                )
+                cursor.execute("DELETE FROM folders WHERE project_id = ?", (project_id,))
+
+            # 旧版/统一库里的项目子表。按存在性跳过，兼容不同版本的库。
+            for table in (
+                "project_requirements", "project_outlines", "project_slides",
+                "project_exports", "knowledge_documents", "knowledge_document_pages",
+                "diagnosis_sessions",
+            ):
+                if table in tables:
+                    cursor.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+
             cursor.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+            deleted = cursor.rowcount > 0
             conn.commit()
-            return cursor.rowcount > 0
+            return deleted
 
     def get_stats(self, user_id: str = None) -> Dict[str, Any]:
         """Get project statistics."""

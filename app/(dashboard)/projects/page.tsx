@@ -63,8 +63,10 @@ function ProjectsPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [projects, setProjects] = useState<Project[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [createError, setCreateError] = useState<string | null>(null)
 
   // New project form
   const [dialogOpen, setDialogOpen] = useState(searchParams.get('new') === 'true')
@@ -82,7 +84,7 @@ function ProjectsPageContent() {
       setLoading(true)
       setError(null)
 
-      const response = await fetch(`${API_BASE}/api/projects/`, {
+      const response = await fetch(`${API_BASE}/api/projects/?limit=500`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       })
@@ -102,6 +104,7 @@ function ProjectsPageContent() {
           : p.selected_modules || [],
       }))
       setProjects(normalized)
+      setTotal(typeof data.total === 'number' ? data.total : normalized.length)
       setLoading(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载失败')
@@ -114,13 +117,19 @@ function ProjectsPageContent() {
     fetchProjects()
   }, [fetchProjects])
 
+  const openCreateDialog = () => {
+    setCreateError(null)
+    setDialogOpen(true)
+  }
+
   // Create project
   const handleCreate = async () => {
     if (!newProject.name.trim()) {
-      alert('请输入项目名称')
+      setCreateError('请输入项目名称')
       return
     }
 
+    setCreateError(null)
     try {
       setCreating(true)
       const response = await fetch(`${API_BASE}/api/projects/`, {
@@ -143,21 +152,9 @@ function ProjectsPageContent() {
       setSelectedModules([])
       router.push(`/projects/${data.project.id}/proposal`)
     } catch (err) {
-      alert('创建失败: ' + (err instanceof Error ? err.message : '未知错误'))
+      setCreateError('创建失败: ' + (err instanceof Error ? err.message : '未知错误'))
     } finally {
       setCreating(false)
-    }
-  }
-
-  // Delete project
-  const handleDelete = async (id: string) => {
-    if (!confirm('确定删除此项目？')) return
-
-    try {
-      await fetch(`${API_BASE}/api/projects/${id}`, { method: 'DELETE' })
-      setProjects(projects.filter(p => p.id !== id))
-    } catch {
-      alert('删除失败')
     }
   }
 
@@ -202,7 +199,7 @@ function ProjectsPageContent() {
           <p className="text-gray-500 mt-1">管理所有咨询项目</p>
         </div>
         <button
-          onClick={() => setDialogOpen(true)}
+          onClick={openCreateDialog}
           className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
         >
           <span>+</span>
@@ -214,7 +211,7 @@ function ProjectsPageContent() {
       {!loading && (
         <StatsOverview
           stats={{
-            total: projects.length,
+            total: total || projects.length,
             active: projects.filter(p => p.status !== 'completed' && p.status !== 'draft').length,
             completed: projects.filter(p => p.status === 'completed').length,
             recent: projects.filter(p => {
@@ -224,6 +221,12 @@ function ProjectsPageContent() {
             }).length,
           }}
         />
+      )}
+
+      {!loading && total > projects.length && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm text-amber-800">
+          当前显示 {projects.length} / {total} 个项目。数据量已超过单页上限，请按状态筛选或联系管理员加翻页。
+        </div>
       )}
 
       {/* Error */}
@@ -304,7 +307,7 @@ function ProjectsPageContent() {
           <span className="text-4xl block mb-3">📋</span>
           <p className="text-gray-500 mb-4">暂无项目</p>
           <button
-            onClick={() => setDialogOpen(true)}
+            onClick={openCreateDialog}
             className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
           >
             创建第一个项目
@@ -384,6 +387,12 @@ function ProjectsPageContent() {
                 </p>
               </div>
             </div>
+
+            {createError && (
+              <p className="text-sm text-[#B23A2E] bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+                {createError}
+              </p>
+            )}
 
             <div className="flex justify-end gap-3 mt-6">
               <button
