@@ -130,6 +130,38 @@ def find_survey_by_share_token(share_token: str) -> dict | None:
     return _find_survey_by_share_token(share_token)
 
 
+def clean_identity(raw: dict, collect_identity: list[dict]) -> dict[str, str]:
+    """只保留问卷声明的身份字段，并强制为长度受限的字符串。
+
+    署名问卷和匿名问卷共用同一套净化规则：身份字段会进入 participant_name、
+    导出和报表，允许对象/数组或超长字符串会让结果页渲染崩溃。
+    """
+    specs: dict[str, dict] = {}
+    for spec in collect_identity or []:
+        if not isinstance(spec, dict):
+            continue
+        key = str(spec.get("id") or spec.get("field") or "")
+        if key:
+            specs[key] = spec
+
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_value in (raw or {}).items():
+        key = str(raw_key)
+        spec = specs.get(key)
+        if not spec or raw_value is None or isinstance(raw_value, (dict, list, bool)):
+            continue
+        text = str(raw_value).strip()[:200]
+        if not text:
+            continue
+        options = spec.get("options")
+        if isinstance(options, list) and options:
+            allowed = {str(option) for option in options}
+            if text not in allowed:
+                continue
+        cleaned[key] = text
+    return cleaned
+
+
 def grade_submission(questions: list[dict], sections: list[dict] | None,
                      scale: dict | None, answers: dict,
                      identity: dict | None = None,

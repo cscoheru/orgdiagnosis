@@ -223,8 +223,8 @@ export default function PublicSurveyPage() {
         questions={genericData.questions}
         identityFields={genericData.collect_identity}
         draftKey={`survey_draft_generic_${inviteToken}`}
-        onSubmit={async (answers: SurveyAnswers) => {
-          await submitNamedSurvey(inviteToken, answers);
+        onSubmit={async (answers: SurveyAnswers, identity) => {
+          await submitNamedSurvey(inviteToken, answers, identity);
           localStorage.removeItem(`survey_draft_generic_${inviteToken}`);
           setSubmitted(true);
         }}

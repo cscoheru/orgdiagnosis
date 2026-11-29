@@ -784,9 +784,11 @@ def api_public_submit(invite_token: str, data: dict):
 
     survey_props = survey["properties"]
     questions = survey_props.get("questions") or []
+    collect_identity = survey_props.get("collect_identity") or []
+    identity = ops.clean_identity(data.get("identity") or {}, collect_identity)
     grade = ops.grade_submission(
         questions, survey_props.get("sections"), survey_props.get("scoring_model"),
-        answers,
+        answers, identity=identity, collect_identity=collect_identity,
     )
     if grade["errors"]:
         raise HTTPException(422, "；".join(grade["errors"][:10]))
@@ -809,6 +811,7 @@ def api_public_submit(invite_token: str, data: dict):
             answers=answers,
             status="submitted",
             extra_props={
+                "identity": identity,
                 "scoring_result": grade["scoring_result"],
                 "answered_count": grade["answered_count"],
                 "total_count": grade["total_count"],

@@ -58,7 +58,7 @@ git push origin frontend
    |--------|-----|
    | `SUPABASE_URL` | `https://yyyjnrgntymobpbgfswe.supabase.co` |
    | `SUPABASE_ANON_KEY` | (从 Supabase 获取) |
-   | `DEEPSEEK_API_KEY` | `sk-847f678c6aeb4aa6a3dd7058f3fd3796` |
+   | `DEEPSEEK_API_KEY` | `sk-ROTATE_ME` |
    | `CORS_ORIGINS` | `*` |
 
 4. **部署**

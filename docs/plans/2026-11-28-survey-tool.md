@@ -525,3 +525,11 @@ Word 底稿里的 `A1`/`A2`/`F9a` 是作者分类用的。原实现在填写页*
 | 磁盘 | 根分区 32G，构建时打满 | LVM 在线扩到 38G（新增 5.7G） |
 
 **已知边界**：进程内锁只在单进程内有效；多 worker 下同一设备毫秒级并发仍建议加数据库唯一索引。索引在启动时 `init_kernel_db()` 幂等创建。
+
+### 放量前修复（2026-11-29）
+
+- **匿名提交限流改为按设备分桶**：优先取 `X-Device-Id`（前端已带），缺失时退回 `IP + share_token`；额度由 `SURVEY_SUBMIT_LIMIT` 控制（默认 60/minute）。修复前 API 在 nginx 后拿到的 remote address 是网关容器 IP，等于全场共用一个 60/min 的桶。
+- uvicorn 增加 `--proxy-headers --forwarded-allow-ips=*`，让兜底 IP 取真实访客。
+- **署名问卷身份字段不再丢失**：前端把 `identity` 传给 `submitNamedSurvey`，后端用 `ops.clean_identity` 净化、校验必填并写入 `response.identity`。
+- 新增 `supabase/migrations/20261129_lock_down_rls.sql`：收回 projects 及子表的 `USING(true)`，恢复属主策略。
+- 已从 `backend/.env.hk.example`、`docs/deployment/*.md` 移除明文密钥；**git 历史仍包含旧值，必须轮换凭证**。

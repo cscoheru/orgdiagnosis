@@ -161,6 +161,10 @@ export async function submitAnonymousSurvey(
 ): Promise<{ submitted: boolean; response_key: string }> {
   return jsonFetch(`/api/v1/assessment/surveys/public/a/${shareToken}/submit`, {
     method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(deviceId ? { 'X-Device-Id': deviceId } : {}),
+    },
     body: JSON.stringify({ answers, identity, ...(deviceId ? { device_id: deviceId } : {}) }),
   });
 }
@@ -174,9 +178,13 @@ export async function saveNamedProgress(token: string, answers: SurveyAnswers) {
   );
 }
 
-export async function submitNamedSurvey(token: string, answers: SurveyAnswers) {
+export async function submitNamedSurvey(
+  token: string,
+  answers: SurveyAnswers,
+  identity: Record<string, string> = {},
+) {
   return jsonFetch<{ submitted: boolean }>(
     `/api/v1/assessment/surveys/public/${token}/submit`,
-    { method: 'POST', body: JSON.stringify({ answers }) },
+    { method: 'POST', body: JSON.stringify({ answers, identity }) },
   );
 }

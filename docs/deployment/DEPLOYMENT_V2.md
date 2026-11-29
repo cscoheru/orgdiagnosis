@@ -83,7 +83,7 @@
 IP: 172.17.0.4
 端口: 8529
 用户: root
-密码: Fisheros@2024
+密码: ROTATE_ME
 ```
 
 **org-diagnosis 专用配置**:
@@ -94,7 +94,7 @@ IP: 172.17.0.4
 ```bash
 # SSH 到 HK 节点，创建专用数据库
 ssh hk-jump
-docker exec -it arangodb arangosh --server.endpoint tcp://localhost:8529 --server.username root --server.password 'Fisheros@2024'
+docker exec -it arangodb arangosh --server.endpoint tcp://localhost:8529 --server.username root --server.password 'ROTATE_ME'
 
 # 在 arangosh 中:
 db._createDatabase("org_diagnosis");
@@ -185,24 +185,24 @@ SUPABASE_URL=https://yyyjnrgntymobpbgfswe.supabase.co
 SUPABASE_ANON_KEY=your-anon-key
 
 # AI - DashScope
-DASHSCOPE_API_KEY=your-dashscope-key
+DASHSCOPE_API_KEY=ROTATE_ME
 AI_PROVIDER=dashscope
 
 # AI - DeepSeek (备用)
-DEEPSEEK_API_KEY=your-deepseek-key
+DEEPSEEK_API_KEY=ROTATE_ME
 
 # ConsultingOS Kernel - 生产模式
 KERNEL_MODE=production
 ARANGO_HOST=arangodb
 ARANGO_PORT=8529
 ARANGO_USER=root
-ARANGO_PASSWORD=Fisheros@2024
+ARANGO_PASSWORD=ROTATE_ME
 ARANGO_DATABASE=org_diagnosis
 
 # MinIO 文件存储
 MINIO_ENDPOINT=minio:9000
 MINIO_ACCESS_KEY=minioadmin
-MINIO_SECRET_KEY=MinioPwd2026HK
+MINIO_SECRET_KEY=ROTATE_ME
 MINIO_BUCKET=org-diagnosis
 EOF
 ```
@@ -324,7 +324,7 @@ ssh hk-jump
 docker exec -it arangodb arangosh \
   --server.endpoint tcp://localhost:8529 \
   --server.username root \
-  --server.password 'Fisheros@2024' \
+  --server.password 'ROTATE_ME' \
   --javascript.execute - << 'EOF'
 // 创建数据库
 db._createDatabase("org_diagnosis");
@@ -450,7 +450,7 @@ curl https://org-diagnosis.3strategy.cc/api/v1/projects
 ssh hk-jump "docker exec arangodb arangodump \
   --server.endpoint tcp://localhost:8529 \
   --server.username root \
-  --server.password 'Fisheros@2024' \
+  --server.password 'ROTATE_ME' \
   --database org_diagnosis \
   --output /tmp/backup/org-diagnosis-$(date +%Y%m%d)"
 
@@ -509,7 +509,7 @@ ssh hk-jump "docker restart org-diagnosis-api"
 | `ARANGO_HOST` | `arangodb` | 容器名 (Docker DNS) |
 | `ARANGO_PORT` | `8529` | ArangoDB 端口 |
 | `ARANGO_USER` | `root` | ArangoDB 用户 |
-| `ARANGO_PASSWORD` | `Fisheros@2024` | ArangoDB 密码 |
+| `ARANGO_PASSWORD` | `ROTATE_ME` | ArangoDB 密码 |
 | `ARANGO_DATABASE` | `org_diagnosis` | 专用数据库名 |
 | `MINIO_ENDPOINT` | `minio:9000` | 容器名:端口 |
 | `MINIO_ACCESS_KEY` | `minioadmin` | MinIO 用户 |

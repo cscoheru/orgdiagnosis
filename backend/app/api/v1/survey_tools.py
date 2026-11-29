@@ -13,7 +13,7 @@ from urllib.parse import quote, urlparse
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
-from app.rate_limit import limiter
+from app.rate_limit import SURVEY_SUBMIT_LIMIT, limiter, survey_submit_key
 from app.services.survey import notifier, ops
 
 router = APIRouter(tags=["问卷工具"])
@@ -79,35 +79,8 @@ def _safe_public_base_url(value: str | None) -> str | None:
 
 
 def _clean_identity(raw: dict, collect_identity: list[dict]) -> dict[str, str]:
-    """只保留问卷声明的身份字段，并强制为长度受限的字符串。
-
-    匿名身份会进入 participant_name、导出和报表。允许对象/数组或超长字符串
-    会让结果页渲染崩溃，也会污染导出文件。
-    """
-    specs: dict[str, dict] = {}
-    for spec in collect_identity or []:
-        if not isinstance(spec, dict):
-            continue
-        key = str(spec.get("id") or spec.get("field") or "")
-        if key:
-            specs[key] = spec
-
-    cleaned: dict[str, str] = {}
-    for raw_key, raw_value in (raw or {}).items():
-        key = str(raw_key)
-        spec = specs.get(key)
-        if not spec or raw_value is None or isinstance(raw_value, (dict, list, bool)):
-            continue
-        text = str(raw_value).strip()[:200]
-        if not text:
-            continue
-        options = spec.get("options")
-        if isinstance(options, list) and options:
-            allowed = {str(option) for option in options}
-            if text not in allowed:
-                continue
-        cleaned[key] = text
-    return cleaned
+    """保留旧调用点；实现与署名问卷共用 ops.clean_identity。"""
+    return ops.clean_identity(raw, collect_identity)
 
 
 def _base_url(request: Request, override: str | None = None) -> str:
@@ -374,7 +347,7 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
 
 
 @router.post("/assessment/surveys/public/a/{share_token}/submit", summary="匿名问卷提交")
-@limiter.limit("60/minute")
+@limiter.limit(SURVEY_SUBMIT_LIMIT, key_func=survey_submit_key)
 async def api_anonymous_submit(request: Request, share_token: str, data: dict):
     from app.services.assessment_service import (
         create_or_update_response, find_response_by_participant, submit_lock,
