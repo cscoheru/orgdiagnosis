@@ -348,7 +348,10 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
 
 @router.post("/assessment/surveys/public/a/{share_token}/submit", summary="匿名问卷提交")
 @limiter.limit(SURVEY_SUBMIT_LIMIT, key_func=survey_submit_key)
-async def api_anonymous_submit(request: Request, share_token: str, data: dict):
+def api_anonymous_submit(request: Request, share_token: str, data: dict):
+    # 同步函数：内部全是同步 Arango 查询和计分。写成 async def 会让每个
+    # worker 的事件循环一次只能处理一个提交，200 并发时 p50 直接涨到 4s。
+    # 交给 FastAPI 线程池后，同一 worker 可以并发处理多个提交。
     from app.services.assessment_service import (
         create_or_update_response, find_response_by_participant, submit_lock,
     )
