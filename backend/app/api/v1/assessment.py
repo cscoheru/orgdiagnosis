@@ -693,14 +693,16 @@ def api_public_get_survey(invite_token: str):
     survey_props = survey["properties"]
 
     # Load questions based on template
+    from app.services.survey.ops import public_question_view
+
     questions = []
     sections = survey_props.get("sections") or []
     collect_identity = survey_props.get("collect_identity") or []
     if survey_props["template"] == "opi":
         questions_data = load_opi_questions()
-        questions = questions_data["questions"]
+        questions = public_question_view(questions_data["questions"])
     else:
-        questions = survey_props.get("questions") or []
+        questions = public_question_view(survey_props.get("questions"))
 
     # Check for existing draft response
     p_key = participant["_key"]
@@ -794,16 +796,22 @@ def api_public_submit(invite_token: str, data: dict):
         raise HTTPException(409, "您已完成作答，不能重复提交")
 
     if template == "opi":
-        try:
-            result = submit_response_opi(
-                survey_key=survey_key,
-                project_id=project_id,
-                participant_key=p_key,
-                participant_name=p_name,
-                answers=answers,
-            )
-        except (ValueError, KeyError, TypeError) as exc:
-            raise HTTPException(422, f"作答数据无法解析：{exc}") from exc
+        # 与通用问卷一样在锁内二次查重：OPI 分支原来在锁外先查后写，
+        # 双击/并发会重复评分并后写覆盖。
+        with submit_lock(survey_key, p_key):
+            existing = find_response_by_participant(survey_key, p_key)
+            if existing and existing.get("properties", {}).get("status") == "submitted":
+                raise HTTPException(409, "您已完成作答，不能重复提交")
+            try:
+                result = submit_response_opi(
+                    survey_key=survey_key,
+                    project_id=project_id,
+                    participant_key=p_key,
+                    participant_name=p_name,
+                    answers=answers,
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                raise HTTPException(422, f"作答数据无法解析：{exc}") from exc
         return {"submitted": True, "response": result["response"], "analysis": result["analysis"]}
 
     from app.services.survey import ops

@@ -716,6 +716,8 @@ META_MODELS = [
         "fields": [
             {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目ID"},
             {"field_name": "employee_name", "field_type": "string", "is_required": True, "description": "被测评人姓名"},
+            {"field_name": "survey_id", "field_type": "string", "is_required": False, "description": "来源测评问卷 _key（问卷 OPI 与独立 OPI 共用档案）"},
+            {"field_name": "participant_key", "field_type": "string", "is_required": False, "description": "来源参与者 _key，用于问卷提交幂等"},
             {"field_name": "status", "field_type": "enum", "is_required": False, "enum_options": ["in_progress", "completed"], "default_value": "in_progress", "description": "测评状态"},
             {"field_name": "responses", "field_type": "object", "is_required": False, "description": "原始作答 {q_index: {most: item_idx, least: item_idx}}"},
             {"field_name": "dimension_scores", "field_type": "object", "is_required": False, "description": "维度原始得分 {dim_code: score}"},

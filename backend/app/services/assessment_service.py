@@ -947,7 +947,69 @@ def create_or_update_response(survey_key: str, project_id: str,
         if status == "submitted":
             props["submitted_at"] = now
         props.update(extra_props or {})
-        return svc.create_object(ObjectCreate(model_key="Assessment_Response", properties=props))
+        try:
+            return svc.create_object(ObjectCreate(model_key="Assessment_Response", properties=props))
+        except Exception:
+            # 跨 worker 并发提交时唯一索引会拒绝后到的那一条；如果对手已经
+            # 落库，就把它的记录返回，对调用方表现为幂等成功。
+            raced = _find_response(svc, survey_key, participant_key)
+            if raced:
+                return raced
+            raise
+
+
+def _sync_opi_profile(svc, survey_key: str, project_id: str,
+                      participant_key: str, participant_name: str,
+                      answers: dict, result: dict, now: str) -> str:
+    """把问卷 OPI 作答同步成 OPI_Profile。
+
+    团队统计与 PPTX 报告读的是 OPI_Profile，问卷提交只写 Assessment_Response
+    会让两边永远为空。按 (survey, participant) 幂等；老档案没有这两个字段时
+    退回 (project, employee_name) 匹配，避免重复建档。
+    """
+    props = {
+        "project_id": project_id,
+        "employee_name": participant_name,
+        "survey_id": survey_key,
+        "participant_key": participant_key,
+        "status": "completed",
+        "responses": answers,
+        "dimension_scores": result["dimension_scores"],
+        "positive_scores": result["positive_scores"],
+        "negative_scores": result["negative_scores"],
+        "consistency": result["consistency"],
+        "converted_scores": result["converted_scores"],
+        "normalized_scores": result["converted_scores"],
+        "ts_category_score": result["ts_category"],
+        "fe_category_score": result["fe_category"],
+        "rp_category_score": result["rp_category"],
+        "completed_at": now,
+    }
+
+    matches = svc._object_repo.find_by_properties(
+        "OPI_Profile",
+        {"survey_id": survey_key, "participant_key": participant_key},
+        limit=1,
+    )
+    if not matches:
+        candidates = svc._object_repo.list_by_properties(
+            "OPI_Profile", {"project_id": project_id}, limit=200
+        )
+        matches = [
+            item for item in candidates
+            if item.get("properties", {}).get("employee_name") == participant_name
+        ]
+
+    if matches:
+        existing = matches[0]
+        merged = {**existing.get("properties", {}), **props}
+        svc._object_repo.update(existing["_key"], {"properties": merged})
+        return existing["_key"]
+
+    from app.models.kernel.meta_model import ObjectCreate
+
+    created = svc.create_object(ObjectCreate(model_key="OPI_Profile", properties=props))
+    return created["_key"]
 
 
 def submit_response_opi(survey_key: str, project_id: str,
@@ -997,7 +1059,17 @@ def submit_response_opi(survey_key: str, project_id: str,
     # Update participant status
     _update_participant_status(svc, participant_key, response["_key"])
 
-    return {"response": response, "analysis": result}
+    # 同步档案给团队统计/报告使用；失败不能把已保存的作答回滚掉。
+    profile_key = None
+    try:
+        profile_key = _sync_opi_profile(
+            svc, survey_key, project_id, participant_key, participant_name,
+            answers, result, now,
+        )
+    except Exception as exc:  # noqa: BLE001 - 档案同步失败要让提交继续
+        logger.warning(f"OPI profile sync failed (survey={survey_key}): {exc}")
+
+    return {"response": response, "analysis": result, "opi_profile_key": profile_key}
 
 
 def get_response(response_key: str) -> dict | None:

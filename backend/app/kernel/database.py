@@ -105,12 +105,32 @@ else:
             for fields in (
                 ["model_key"],
                 ["properties.survey_id"],
-                ["properties.survey_id", "properties.participant_key"],
                 ["properties.invite_token"],
                 ["properties.share_token"],
             ):
                 try:
                     objects.add_persistent_index(fields=fields, in_background=True)
+                except Exception:
+                    pass
+
+            # 跨 worker 的提交去重不能只靠 threading.Lock：两个 uvicorn worker
+            # 各自持锁时仍可能同时插入。唯一稀疏索引只约束同时带 survey_id 和
+            # participant_key 的文档（即 Assessment_Response），不影响其它对象。
+            try:
+                objects.add_persistent_index(
+                    fields=["properties.survey_id", "properties.participant_key"],
+                    unique=True,
+                    sparse=True,
+                    in_background=True,
+                )
+            except Exception:
+                # 历史重复数据会让唯一索引建不起来；退回普通索引保证查询性能，
+                # 重复提交仍由应用层锁 + 查重挡住。
+                try:
+                    objects.add_persistent_index(
+                        fields=["properties.survey_id", "properties.participant_key"],
+                        in_background=True,
+                    )
                 except Exception:
                     pass
             meta_models = db.collection("sys_meta_models")
