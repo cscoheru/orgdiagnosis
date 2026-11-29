@@ -20,11 +20,13 @@ from app.api.v1.workshop import router as workshop_router
 from app.api.v1.performance import router as performance_router
 from app.api.v1.assessment import router as assessment_router
 from app.api.v1.survey_tools import router as survey_tools_router
+from app.api.v1.auth import router as auth_router
 from app.agent.api import router as agent_router
 
 api_router = APIRouter()
 
 # 注册各模块路由
+api_router.include_router(auth_router, prefix="/auth", tags=["认证"])
 api_router.include_router(upload.router, prefix="/upload", tags=["文件上传"])
 api_router.include_router(ai_chat.router, prefix="/ai", tags=["AI Chat"])
 api_router.include_router(analyze.router, prefix="/analyze", tags=["AI 分析"])

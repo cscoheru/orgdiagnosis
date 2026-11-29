@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useState, useEffect } from 'react';
-import { useAuth } from '@/lib/auth-context';
 import {
   LayoutDashboard,
   FolderKanban,
@@ -47,7 +46,23 @@ interface NavGroup {
 export default function DashboardShell({ children }: DashboardShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loading, signOut } = useAuth();
+  const [user, setUser] = useState<{ username: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setUser(data?.username ? { username: data.username } : null);
+      })
+      .catch(() => { /* ignore */ })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
 
@@ -109,8 +124,11 @@ export default function DashboardShell({ children }: DashboardShellProps) {
   }, []);
 
   const handleSignOut = async () => {
-    await signOut();
-    router.push('/login');
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch { /* ignore */ }
+    router.replace('/login');
+    router.refresh();
   };
 
   return (
@@ -200,12 +218,12 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                 <div className="flex items-center gap-3 px-2 py-2">
                   <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center">
                     <span className="text-white text-sm font-medium">
-                      {user.email?.[0].toUpperCase() || 'U'}
+                      {user.username[0]?.toUpperCase() || 'U'}
                     </span>
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 truncate">
-                      {user.email}
+                      {user.username}
                     </p>
                     <p className="text-xs text-gray-500">已登录</p>
                   </div>
@@ -224,7 +242,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                 className="flex items-center gap-3 px-3 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl transition-colors"
               >
                 <FolderKanban size={18} />
-                <span className="text-sm font-medium">登录 / 注册</span>
+                <span className="text-sm font-medium">登录</span>
               </Link>
             )}
           </div>

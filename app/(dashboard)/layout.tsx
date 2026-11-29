@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import DashboardShell from './DashboardShell';
+import AuthGuard from './AuthGuard';
 
 // Prevent Vercel from statically prerendering dashboard pages.
 // All dashboard pages are authenticated and dynamic — prerendering
@@ -7,5 +8,9 @@ import DashboardShell from './DashboardShell';
 export const dynamic = 'force-dynamic';
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
-  return <DashboardShell>{children}</DashboardShell>;
+  return (
+    <AuthGuard>
+      <DashboardShell>{children}</DashboardShell>
+    </AuthGuard>
+  );
 }
