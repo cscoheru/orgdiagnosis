@@ -12,11 +12,10 @@ import type {
   SurveySection,
 } from '@/types/survey';
 import { readApiError } from './http-error';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { apiBase } from './base';
 
 async function jsonFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
@@ -28,7 +27,7 @@ async function jsonFetch<T>(path: string, options?: RequestInit): Promise<T> {
 async function uploadFetch<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', body: form });
+  const res = await fetch(`${apiBase()}${path}`, { method: 'POST', body: form });
   if (!res.ok) throw new Error(await readApiError(res));
   return res.json() as Promise<T>;
 }
@@ -108,7 +107,7 @@ export async function getShareLink(key: string): Promise<{ share_token: string; 
 export async function downloadTracking(key: string, fmt: 'xlsx' | 'csv' | 'txt', baseUrl?: string) {
   const params = new URLSearchParams({ fmt });
   if (baseUrl) params.set('base_url', baseUrl);
-  const res = await fetch(`${API_BASE}/api/v1/assessment/surveys/${key}/participants/export?${params}`);
+  const res = await fetch(`${apiBase()}/api/v1/assessment/surveys/${key}/participants/export?${params}`);
   if (!res.ok) throw new Error(await readApiError(res));
 
   const disposition = res.headers.get('Content-Disposition') || '';

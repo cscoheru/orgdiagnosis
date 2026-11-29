@@ -423,7 +423,7 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
             "numbering": props.get("numbering") or "sequential",
         },
         "sections": props.get("sections") or [],
-        "questions": props.get("questions") or [],
+        "questions": ops.public_question_view(props.get("questions")),
         "collect_identity": props.get("collect_identity") or [],
     }
 

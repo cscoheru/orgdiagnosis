@@ -138,6 +138,29 @@ def find_survey_by_share_token(share_token: str) -> dict | None:
     return _find_survey_by_share_token(share_token)
 
 
+# 公开填写页真正需要的题目字段。内部字段（notes、research_questions、
+# audience_raw 等）只给顾问看，不能随分享链接发给受访者。
+PUBLIC_QUESTION_FIELDS = (
+    "id", "type", "title", "description", "section_id", "required",
+    "options", "rows", "columns", "max_select", "min_select", "max_chars",
+    "condition", "is_group_heading",
+)
+
+
+def public_question_view(questions: list[dict] | None) -> list[dict]:
+    """裁剪题目到公开填写所需字段，保留顺序与未知题型。"""
+    view: list[dict] = []
+    for question in questions or []:
+        if not isinstance(question, dict):
+            continue
+        view.append({
+            field: question[field]
+            for field in PUBLIC_QUESTION_FIELDS
+            if field in question
+        })
+    return view
+
+
 def clean_identity(raw: dict, collect_identity: list[dict]) -> dict[str, str]:
     """只保留问卷声明的身份字段，并强制为长度受限的字符串。
 
