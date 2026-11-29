@@ -9,15 +9,16 @@ interface Props {
   onImported: () => void;
 }
 
-const TEMPLATE_CSV = '姓名,部门/片区,层级,联系方式,邮箱,微信,工号\n张三,生产中心,经理,13800000000,zhangsan@example.com,zhangsan,A001\n';
+const TEMPLATE_CSV = '姓名,部门,片区,层级,联系方式,邮箱,微信,工号\n张三,生产中心,华东片区,经理,13800000000,zhangsan@example.com,zhangsan,A001\n';
 
 const emptyRow = (): RosterRow => ({
-  name: '', department: '', level: '', segment: '', phone: '', email: '', wechat: '', employee_id: '',
+  name: '', department: '', zone: '', level: '', segment: '', phone: '', email: '', wechat: '', employee_id: '',
 });
 
 const FIELDS: Array<{ key: keyof RosterRow; label: string; width: string }> = [
   { key: 'name', label: '姓名*', width: 'w-24' },
-  { key: 'department', label: '部门/片区', width: 'w-32' },
+  { key: 'department', label: '部门', width: 'w-28' },
+  { key: 'zone', label: '片区', width: 'w-28' },
   { key: 'level', label: '层级', width: 'w-24' },
   { key: 'phone', label: '联系方式', width: 'w-32' },
   { key: 'email', label: '邮箱', width: 'w-44' },

@@ -16,7 +16,8 @@ from app.services.survey.uploads import ensure_archive_within_limit
 
 HEADER_KEYWORDS: dict[str, tuple[str, ...]] = {
     "name": ("姓名", "名字", "人员姓名", "员工姓名", "填表人", "受访者", "被调查人", "被评价人", "name"),
-    "department": ("部门", "所属部门", "片区", "区域", "机构", "组织", "单位", "department", "dept"),
+    "department": ("部门", "所属部门", "机构", "组织", "单位", "department", "dept"),
+    "zone": ("片区", "区域", "战区", "zone"),
     "level": ("层级", "职级", "级别", "岗位层级", "岗位级别", "职务", "职位", "岗位", "level", "rank", "grade"),
     "segment": ("序列", "条线", "分组", "类别", "segment", "series"),
     "employee_id": ("工号", "员工号", "员工编号", "编号", "编码", "工牌", "employee id", "employee_id"),
@@ -248,7 +249,7 @@ def parse_roster(data: bytes, filename: str = "") -> dict:
             # 没识别到姓名列：保留行，让用户在预览里补/改
 
         record["row_no"] = row_no
-        for field in ("department", "level", "segment", "phone", "email", "wechat", "employee_id"):
+        for field in ("department", "zone", "level", "segment", "phone", "email", "wechat", "employee_id"):
             record.setdefault(field, "")
 
         if record["email"] and not _looks_like_email(record["email"]):

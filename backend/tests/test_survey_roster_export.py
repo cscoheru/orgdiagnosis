@@ -126,11 +126,11 @@ def test_xlsx_export_roundtrip():
     wb = load_workbook(io.BytesIO(to_xlsx(rows)))
     ws = wb.active
     assert ws["B1"].value == "姓名"
-    assert ws["D1"].value == "层级"
-    assert ws["E1"].value == "联系方式"
-    assert ws["I1"].value == "测评链接"
+    assert ws["E1"].value == "层级"
+    assert ws["F1"].value == "联系方式"
+    assert ws["J1"].value == "测评链接"
     assert ws["B2"].value == "张三"
-    assert ws["I2"].value == "https://x/survey/t"
+    assert ws["J2"].value == "https://x/survey/t"
     assert ws.freeze_panes == "A2"
 
 
@@ -185,7 +185,7 @@ def test_level_header_alias():
     data = "姓名,片区,职级\n张三,华东,经理\n".encode()
     result = parse_roster(data, "roster.csv")
     assert result["header_found"] is True
-    assert result["rows"][0]["department"] == "华东"
+    assert result["rows"][0]["zone"] == "华东"
     assert result["rows"][0]["level"] == "经理"
 
 
@@ -203,16 +203,17 @@ def test_header_with_suffix_and_title_row():
     """表头上方有标题行、姓名列带「（必填）」后缀也要能识别。"""
     data = (
         "泸州特曲员工名单\n"
-        "工号,姓名（必填）,所属片区,职级,联系方式\n"
-        "A001,张三,华东片区,经理,13800000000\n"
-        "A002,李四,华南片区,主管,13900000000\n"
+        "工号,姓名（必填）,所属片区,部门,职级,联系方式\n"
+        "A001,张三,华东片区,销售部,经理,13800000000\n"
+        "A002,李四,华南片区,销售部,主管,13900000000\n"
     ).encode()
     result = parse_roster(data, "roster.csv")
     assert result["header_found"] is True
     assert result["errors"] == []
     first = result["rows"][0]
     assert first["name"] == "张三"
-    assert first["department"] == "华东片区"
+    assert first["zone"] == "华东片区"
+    assert first["department"] == "销售部"
     assert first["level"] == "经理"
     assert first["phone"] == "13800000000"
     assert first["employee_id"] == "A001"
@@ -224,4 +225,4 @@ def test_header_row_without_name_detects_by_content():
     result = parse_roster(data, "roster.csv")
     assert result["errors"] == []
     assert result["rows"][0]["name"] == "张三"
-    assert result["rows"][0]["department"] == "华东片区"
+    assert result["rows"][0]["zone"] == "华东片区"

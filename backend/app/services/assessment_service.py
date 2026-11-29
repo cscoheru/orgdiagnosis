@@ -762,6 +762,7 @@ def add_participant_rows(survey_key: str, project_id: str, rows: list[dict]) -> 
             "project_id": project_id,
             "name": name,
             "department": row.get("department", "") or "",
+            "zone": row.get("zone", "") or "",
             "level": row.get("level", "") or "",
             "segment": row.get("segment", "") or "",
             "phone": row.get("phone", "") or "",
@@ -995,7 +996,8 @@ def compute_survey_stats(survey_key: str) -> dict:
         if props.get("status") != "submitted":
             continue
         participant = participant_by_key.get(props.get("participant_key"))
-        zone = (participant or {}).get("properties", {}).get("department")
+        pprops = (participant or {}).get("properties", {})
+        zone = pprops.get("zone") or pprops.get("department")
         if not zone and zone_question_id:
             zone = (props.get("answers") or {}).get(zone_question_id)
         zone = str(zone).strip() if zone not in (None, "") else "未填写"
@@ -1004,7 +1006,7 @@ def compute_survey_stats(survey_key: str) -> dict:
 
     for participant in participants:
         props = participant.get("properties", {})
-        zone = str(props.get("department") or "").strip() or "未分组"
+        zone = str(props.get("zone") or props.get("department") or "").strip() or "未分组"
         bucket = by_zone.setdefault(zone, {"submitted": 0, "total": 0, "completed": 0})
         bucket["total"] += 1
         if props.get("status") == "completed":

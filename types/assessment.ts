@@ -155,6 +155,8 @@ export interface SurveyParticipant {
     project_id: string;
     name: string;
     department: string;
+    /** 名单导入的片区/区域 */
+    zone?: string;
     /** 名单导入的层级/职级 */
     level?: string;
     /** 名单导入的手机/联系方式 */

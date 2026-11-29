@@ -270,6 +270,7 @@ def api_confirm_roster(key: str, data: dict):
         cleaned.append({
             "name": name[:100],
             "department": str(row.get("department") or "").strip()[:100],
+            "zone": str(row.get("zone") or "").strip()[:100],
             "level": str(row.get("level") or "").strip()[:100],
             "segment": str(row.get("segment") or "").strip()[:100],
             "phone": str(row.get("phone") or "").strip()[:50],

@@ -157,6 +157,7 @@ export interface RosterRow {
   row_no?: number;
   name: string;
   department?: string;
+  zone?: string;
   level?: string;
   segment?: string;
   phone?: string;
