@@ -34,8 +34,10 @@ class KnowledgeBaseStore:
         """获取数据库连接"""
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
-        # 启用外键约束
-        conn.execute("PRAGMA foreign_keys = ON")
+        # documents.project_id 引用的是另一个 SQLite 库（org_diagnosis.db）里的
+        # projects 表，本库没有该表。开启外键会让「带项目的文档上传」必然
+        # "no such table: main.projects"。项目存在性由 API 层用 unified_store 校验。
+        conn.execute("PRAGMA foreign_keys = OFF")
         return conn
 
     def _init_db(self):
@@ -53,7 +55,7 @@ class KnowledgeBaseStore:
                 file_type TEXT,
                 file_path TEXT,
                 file_size INTEGER,
-                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                project_id TEXT,  -- 跨库引用，由 API 层校验，不能在本库建 FK
                 title TEXT,
                 author TEXT,
                 document_date TEXT,

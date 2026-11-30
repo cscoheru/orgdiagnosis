@@ -195,6 +195,11 @@ async def upload_document(
             detail=f"不支持的文件格式: {ext}。支持: PPTX, PDF, DOCX, XLSX, MD, JSON, PNG, JPG"
         )
 
+    # 项目存在性在这里校验：knowledge.db 与 projects 表不在同一个库，
+    # 不能靠 SQLite 外键。传了不存在的项目 id 直接 404，避免产生孤文档。
+    if project_id and not _get_unified_store().get_project(project_id):
+        raise HTTPException(status_code=404, detail="项目不存在")
+
     # 保存文件到 MinIO
     content = await file.read()
     doc_id = str(uuid.uuid4())
