@@ -52,6 +52,22 @@ def _match_ws(obj: dict, session_id: str) -> bool:
     return wid in (key, session_id, _to_id(key))
 
 
+def _get_ws_object(svc: ObjectService, session_id: str, obj_id: str, model_key: str) -> dict:
+    """取对象并校验它属于当前工作坊。
+
+    路径里的 session_id 之前从不参与校验，任意内核 _key 都能被
+    PATCH/DELETE，等于给了工作坊接口删除问卷、作答等对象的入口。
+    """
+    existing = svc.get_object(_to_key(obj_id))
+    if (
+        not existing
+        or existing.get("model_key") != model_key
+        or not _match_ws(existing, session_id)
+    ):
+        raise HTTPException(404, "对象不存在或不属于该工作坊")
+    return existing
+
+
 def _transform_relation(rel: dict) -> dict | None:
     """Transform ArangoDB edge doc (_from/_to) to API format (from_obj_id/to_obj_id).
     Returns None if the edge doc is malformed (missing _from or _to)."""
@@ -226,9 +242,7 @@ def create_node(session_id: str, data: NodeCreate, db: Any = Depends(get_db)):
 @router.patch("/sessions/{session_id}/nodes/{node_id}", summary="更新节点")
 def update_node(session_id: str, node_id: str, data: NodeUpdate, db: Any = Depends(get_db)):
     svc = ObjectService(db)
-    existing = svc.get_object(_to_key(node_id))
-    if not existing:
-        raise HTTPException(404, "节点不存在")
+    existing = _get_ws_object(svc, session_id, node_id, "Canvas_Node")
     patch = {k: v for k, v in data.model_dump().items() if v is not None}
     merged = {**existing["properties"], **patch}
     return svc.update_object(_to_key(node_id), ObjectUpdate(properties=merged))
@@ -238,6 +252,8 @@ def update_node(session_id: str, node_id: str, data: NodeUpdate, db: Any = Depen
 def delete_node(session_id: str, node_id: str, db: Any = Depends(get_db)):
     svc = ObjectService(db)
     rel_svc = RelationService(db)
+    # 先确认根节点属于当前工作坊，避免用任意 _key 递归删除其它对象
+    _get_ws_object(svc, session_id, node_id, "Canvas_Node")
     # BFS 找到所有子节点 — 使用 _id 格式比较（relations 存储的是 _id）
     node_id_full = _to_id(_to_key(node_id))
     to_visit = [node_id_full]
@@ -325,9 +341,7 @@ def create_evaluation(session_id: str, data: EvaluationCreate, db: Any = Depends
 @router.patch("/sessions/{session_id}/evaluations/{eval_id}", summary="更新评价项")
 def update_evaluation(session_id: str, eval_id: str, data: EvaluationUpdate, db: Any = Depends(get_db)):
     svc = ObjectService(db)
-    existing = svc.get_object(_to_key(eval_id))
-    if not existing:
-        raise HTTPException(404, "评价项不存在")
+    existing = _get_ws_object(svc, session_id, eval_id, "Evaluation_Item")
     patch = {k: v for k, v in data.model_dump().items() if v is not None}
     merged = {**existing["properties"], **patch}
     return svc.update_object(_to_key(eval_id), ObjectUpdate(properties=merged))
@@ -336,6 +350,7 @@ def update_evaluation(session_id: str, eval_id: str, data: EvaluationUpdate, db:
 @router.delete("/sessions/{session_id}/evaluations/{eval_id}", status_code=status.HTTP_204_NO_CONTENT, summary="删除评价项")
 def delete_evaluation(session_id: str, eval_id: str, db: Any = Depends(get_db)):
     svc = ObjectService(db)
+    _get_ws_object(svc, session_id, eval_id, "Evaluation_Item")
     svc.delete_object(_to_key(eval_id))
 
 
@@ -378,9 +393,7 @@ def create_tag(session_id: str, data: TagCreate, db: Any = Depends(get_db)):
 @router.patch("/sessions/{session_id}/tags/{tag_id}", summary="更新标签")
 def update_tag(session_id: str, tag_id: str, data: TagUpdate, db: Any = Depends(get_db)):
     svc = ObjectService(db)
-    existing = svc.get_object(_to_key(tag_id))
-    if not existing:
-        raise HTTPException(404, "标签不存在")
+    existing = _get_ws_object(svc, session_id, tag_id, "Smart_Tag")
     patch = {k: v for k, v in data.model_dump().items() if v is not None}
     merged = {**existing["properties"], **patch}
     return svc.update_object(_to_key(tag_id), ObjectUpdate(properties=merged))
