@@ -435,16 +435,21 @@ async def create_project_phase(project_id: str, request: CreatePhaseRequest):
             raise HTTPException(status_code=404, detail="Project not found")
 
         _, obj_service, _ = _get_kernel_services()
-        phase = obj_service.create_object("Project_Plan", {
-            "project_id": project_id,
-            "phase_name": request.phase_name,
-            "phase_order": request.phase_order,
-            "goals": request.goals,
-            "deliverables": request.deliverables or [],
-            "start_date": request.start_date,
-            "end_date": request.end_date,
-            "status": "planned",
-        })
+        from app.models.kernel.meta_model import ObjectCreate
+
+        phase = obj_service.create_object(ObjectCreate(
+            model_key="Project_Plan",
+            properties={
+                "project_id": project_id,
+                "phase_name": request.phase_name,
+                "phase_order": request.phase_order,
+                "goals": request.goals,
+                "deliverables": request.deliverables or [],
+                "start_date": request.start_date,
+                "end_date": request.end_date,
+                "status": "planned",
+            },
+        ))
 
         return {"success": True, "phase": phase}
 
@@ -497,16 +502,21 @@ async def create_project_deliverable(
 
         user_id = await get_current_user_id(http_request)
         _, obj_service, _ = _get_kernel_services()
-        deliverable = obj_service.create_object("Deliverable", {
-            "title": request.title,
-            "phase_id": request.phase_id,
-            "project_id": project_id,
-            "deliverable_type": request.deliverable_type,
-            "content": request.content,
-            "file_path": request.file_path,
-            "created_by": user_id,
-            "created_at": datetime.utcnow().isoformat(),
-        })
+        from app.models.kernel.meta_model import ObjectCreate
+
+        deliverable = obj_service.create_object(ObjectCreate(
+            model_key="Deliverable",
+            properties={
+                "title": request.title,
+                "phase_id": request.phase_id,
+                "project_id": project_id,
+                "deliverable_type": request.deliverable_type,
+                "content": request.content,
+                "file_path": request.file_path,
+                "created_by": user_id,
+                "created_at": datetime.utcnow().isoformat(),
+            },
+        ))
 
         return {"success": True, "deliverable": deliverable}
 
