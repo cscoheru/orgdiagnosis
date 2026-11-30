@@ -46,7 +46,7 @@ rm -rf "$PARTIAL/arangodb"
 
 # 2) SQLite：在 API 容器里用 backup API 生成一致性快照，再 docker cp 出来
 log "backup sqlite"
-docker exec "$API_CONTAINER" python - <<'PY'
+docker exec -i "$API_CONTAINER" python - <<'PY'
 import os
 import sqlite3
 
@@ -68,6 +68,14 @@ for name in org_diagnosis.db knowledge.db report_tasks.db; do
   if docker exec "$API_CONTAINER" sh -c "test -f /tmp/$name"; then
     docker cp "$API_CONTAINER:/tmp/$name" "$PARTIAL/sqlite/$name"
     docker exec "$API_CONTAINER" rm -f "/tmp/$name"
+  fi
+done
+
+# 主库没备份出来就视为失败，不能生成一份“看似成功”的备份
+for required in org_diagnosis.db; do
+  if [ ! -f "$PARTIAL/sqlite/$required" ]; then
+    log "sqlite 备份缺失: $required"
+    exit 1
   fi
 done
 
