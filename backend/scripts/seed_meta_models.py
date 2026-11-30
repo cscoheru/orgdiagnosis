@@ -83,6 +83,8 @@ META_MODELS = [
             {"field_name": "headcount", "field_type": "integer", "is_required": False, "description": "编制数"},
             {"field_name": "cost_center", "field_type": "string", "is_required": False, "description": "成本中心"},
             {"field_name": "parent_org_ref", "field_type": "reference", "reference_model": "Org_Unit", "is_required": False, "description": "上级部门 (组织层级)"},
+            {"field_name": "plan_ref", "field_type": "reference", "reference_model": "Performance_Plan", "is_required": False, "description": "所属绩效方案（公司/部门生成幂等键）"},
+            {"field_name": "project_id", "field_type": "string", "is_required": False, "description": "关联咨询项目 ID"},
         ],
         "description": "组织 — 组织单元/部门",
     },
@@ -178,6 +180,7 @@ META_MODELS = [
         "name": "组织绩效",
         "fields": [
             {"field_name": "org_unit_ref", "field_type": "reference", "reference_model": "Org_Unit", "is_required": True, "description": "关联部门"},
+            {"field_name": "org_unit_name", "field_type": "string", "is_required": False, "description": "部门名称快照（白名单缺失会导致列表显示空名）"},
             {"field_name": "plan_ref", "field_type": "reference", "reference_model": "Performance_Plan", "is_required": True, "description": "所属绩效方案"},
             {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目"},
             {"field_name": "strategic_kpis", "field_type": "object", "is_required": True, "description": "战略KPI JSON [{name, metric, weight, target, unit, source_goal}]"},
@@ -200,6 +203,7 @@ META_MODELS = [
         "name": "岗位绩效",
         "fields": [
             {"field_name": "job_role_ref", "field_type": "reference", "reference_model": "Job_Role", "is_required": True, "description": "关联岗位"},
+            {"field_name": "job_role_name", "field_type": "string", "is_required": False, "description": "岗位名称快照（白名单缺失会导致列表显示空名）"},
             {"field_name": "org_perf_ref", "field_type": "reference", "reference_model": "Org_Performance", "is_required": True, "description": "来源部门绩效"},
             {"field_name": "plan_ref", "field_type": "reference", "reference_model": "Performance_Plan", "is_required": True, "description": "所属方案"},
             {"field_name": "project_id", "field_type": "string", "is_required": True, "description": "关联项目"},

@@ -20,9 +20,11 @@ DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "competency_output"
 
 class FinalModelRequest(BaseModel):
     confirmed_at: Optional[str] = None
-    l1_terms: List[str]
-    l2_terms: Dict[str, List[str]]
-    behaviors: Dict[str, Dict[str, List[str]]]
+    # 前端按 {model_type: [term]} 维护确认结果，与 FinalModel 类型一致。
+    # 原来声明成 List[str] 会让所有保存请求 422。
+    l1_terms: Dict[str, List[str]]
+    l2_terms: Dict[str, List[str]] = {}
+    behaviors: Dict[str, Dict[str, List[str]]] = {}
     resources: List[str] = []
 
 

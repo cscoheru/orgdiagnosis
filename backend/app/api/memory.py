@@ -4,12 +4,24 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.services.memory.memory_service import MemoryService
 from app.services.memory.types import MemoryType
 from app.kernel.database import get_db
 
 router = APIRouter(prefix="/agent/memory", tags=["知识库"])
+
+
+class MemorySaveRequest(BaseModel):
+    memory_type: str
+    title: str
+    content: str
+    project_id: str | None = None
+    session_id: str | None = None
+    source_type: str = "manual"
+    tags: list[str] | None = None
+    confidence: float = 1.0
 
 
 @router.get("/list", summary="列出知识条目")
@@ -35,31 +47,24 @@ def get_memory_index(
 
 @router.post("/save", summary="保存知识条目")
 def save_memory(
-    memory_type: str,
-    title: str,
-    content: str,
-    project_id: str | None = None,
-    session_id: str | None = None,
-    source_type: str = "manual",
-    tags: list[str] | None = None,
-    confidence: float = 1.0,
+    payload: MemorySaveRequest,
     db: Any = Depends(get_db),
 ):
     try:
-        mtype = MemoryType(memory_type)
+        mtype = MemoryType(payload.memory_type)
     except ValueError:
-        raise HTTPException(400, f"无效的记忆类型: {memory_type}. 有效值: {[t.value for t in MemoryType]}")
+        raise HTTPException(400, f"无效的记忆类型: {payload.memory_type}. 有效值: {[t.value for t in MemoryType]}")
 
     svc = MemoryService(db)
     obj = svc.save(
         memory_type=mtype,
-        title=title,
-        content=content,
-        project_id=project_id,
-        session_id=session_id,
-        source_type=source_type,
-        tags=tags,
-        confidence=confidence,
+        title=payload.title,
+        content=payload.content,
+        project_id=payload.project_id,
+        session_id=payload.session_id,
+        source_type=payload.source_type,
+        tags=payload.tags,
+        confidence=payload.confidence,
     )
     return {"saved": obj}
 

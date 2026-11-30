@@ -336,7 +336,15 @@ async def star_score(key: str):
         raise HTTPException(404, "Assessment not found")
 
     props = existing.get("properties", {})
-    star_elements = props.get("star_elements", {})
+    star_elements = props.get("star_elements") or {}
+    # 新流程把 STAR 拆成多个 star_cases；评分要读案例，否则永远 400。
+    cases = props.get("star_cases") or []
+    if cases:
+        star_elements = {}
+        for index, case in enumerate(cases, start=1):
+            if not isinstance(case, dict) or not case.get("selected_for_report", True):
+                continue
+            star_elements[case.get("title") or f"案例{index}"] = case.get("star_elements") or {}
     employee_name = props.get("employee_name", "")
     position = props.get("position", "")
 
@@ -372,6 +380,16 @@ def list_star_assessments(project_id: str = Query(...)):
         if a.get("properties", {}).get("project_id") == project_id
     ]
     return {"items": filtered, "total": len(filtered)}
+
+
+@router.get("/assessment/star/{key}", summary="获取单个STAR评估")
+def get_star_assessment(key: str):
+    from app.services.kernel.object_service import ObjectService
+
+    obj = ObjectService(get_db()).get_object(key)
+    if not obj or obj.get("model_key") != "STAR_Assessment":
+        raise HTTPException(404, "Assessment not found")
+    return {"assessment": obj}
 
 
 # ──────────────────────────────────────────────

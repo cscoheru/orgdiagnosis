@@ -281,7 +281,7 @@ export async function listMemory(params?: {
   if (params?.memory_type) sp.set('memory_type', params.memory_type)
   if (params?.limit) sp.set('limit', String(params.limit))
   const query = sp.toString()
-  const response = await fetch(`${API_BASE}/api/v1/agent/memory/list${query ? `?${query}` : ''}`)
+  const response = await fetch(`${API_BASE}/api/agent/memory/list${query ? `?${query}` : ''}`)
   if (!response.ok) throw new Error(`Failed to list memory: ${response.status}`)
   return response.json()
 }
@@ -296,7 +296,7 @@ export async function saveMemory(data: {
   tags?: string[]
   confidence?: number
 }): Promise<{ saved: KnowledgeEntry }> {
-  const response = await fetch(`${API_BASE}/api/v1/agent/memory/save`, {
+  const response = await fetch(`${API_BASE}/api/agent/memory/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -306,7 +306,7 @@ export async function saveMemory(data: {
 }
 
 export async function deleteMemory(memoryKey: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/api/v1/agent/memory/${memoryKey}`, {
+  const response = await fetch(`${API_BASE}/api/agent/memory/${memoryKey}`, {
     method: 'DELETE',
   })
   if (!response.ok) throw new Error(`Failed to delete memory: ${response.status}`)

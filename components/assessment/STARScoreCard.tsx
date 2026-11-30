@@ -14,10 +14,19 @@ export default function STARScoreCard({ assessmentKey, onReset }: Props) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Fetch assessment data - we need a list endpoint and filter
-    // For now, the data comes from the scoring response passed through parent
-    // This component will be enhanced to fetch directly
-    setLoading(false);
+    let cancelled = false;
+    fetch(`${API_BASE}/api/v1/assessment/star/${assessmentKey}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!cancelled) setData(payload?.assessment ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [assessmentKey]);
 
   if (loading) {

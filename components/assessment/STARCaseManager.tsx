@@ -32,18 +32,21 @@ export default function STARCaseManager({ assessmentKey, onScored }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchAssessment = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/v1/assessment/star/assessments?project_id=_`);
+        const res = await fetch(`${API_BASE}/api/v1/assessment/star/${assessmentKey}`);
+        if (!res.ok) return;
         const data = await res.json();
-        const found = (data.items || []).find((a: STARAssessment) => a._key === assessmentKey);
-        if (found) {
+        const found: STARAssessment | undefined = data.assessment;
+        if (!cancelled && found) {
           setCases(found.properties.star_cases || []);
         }
       } catch { /* silent */ }
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     };
     fetchAssessment();
+    return () => { cancelled = true; };
   }, [assessmentKey]);
 
   const handleExtract = async () => {

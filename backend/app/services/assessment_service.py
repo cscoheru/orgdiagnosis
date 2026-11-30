@@ -499,13 +499,21 @@ def assemble_report_slides(
         name = p.get("employee_name", "未知")
         pos = p.get("position", "")
 
-        # STAR案例
-        star = p.get("star_elements", {})
+        # STAR案例：新流程存 star_cases，旧数据存顶层 star_elements
+        star = p.get("star_elements") or {}
+        if not star and p.get("star_cases"):
+            selected = [
+                c for c in p["star_cases"]
+                if isinstance(c, dict) and c.get("selected_for_report", True)
+            ]
+            if selected:
+                star = selected[0].get("star_elements") or {}
         if star:
             star_bullets = []
-            for key, label in [("situation", "S"), ("task", "T"), ("action", "A"), ("result", "R")]:
-                if star.get(key):
-                    star_bullets.append(f"{label}: {star[key][:200]}")
+            for key, label in [("situation", "S"), ("target", "T"), ("task", "T"), ("action", "A"), ("result", "R")]:
+                value = star.get(key)
+                if value and not any(b.startswith(f"{label}:") for b in star_bullets):
+                    star_bullets.append(f"{label}: {str(value)[:200]}")
             slides.append({
                 "title": f"人才评估报告：{name} {pos}",
                 "bullets": star_bullets[:6],
