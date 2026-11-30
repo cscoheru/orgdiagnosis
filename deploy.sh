@@ -10,6 +10,9 @@ REMOTE_ROOT=/opt/org-diagnosis
 SRC_DIR="$REMOTE_ROOT/src"
 LOCAL_ROOT="$(cd "$(dirname "$0")" && pwd)"
 
+# hk103 链路在长时间构建时会掉 SSH；keepalive 让远端构建不因空闲断开被取消。
+SSH_OPTS=(-o ConnectTimeout=20 -o ServerAliveInterval=20 -o ServerAliveCountMax=6)
+
 echo "=== Org-Diagnosis deploy → $REMOTE_HOST:$SRC_DIR ==="
 
 # 只同步代码；运行期数据、密钥、依赖目录都留在服务器上
@@ -35,15 +38,15 @@ rsync -az --delete \
   "$LOCAL_ROOT/" "$REMOTE_HOST:$SRC_DIR/"
 
 echo ">>> Building images (first run takes a few minutes)..."
-ssh "$REMOTE_HOST" "cd $SRC_DIR && docker compose build"
+ssh "${SSH_OPTS[@]}" "$REMOTE_HOST" "cd $SRC_DIR && docker compose build"
 
 echo ">>> Starting stack..."
-ssh "$REMOTE_HOST" "cd $SRC_DIR && docker compose up -d --remove-orphans"
+ssh "${SSH_OPTS[@]}" "$REMOTE_HOST" "cd $SRC_DIR && docker compose up -d --remove-orphans"
 
 # api / web 不再发布宿主机端口（docker_internal 是 internal=true，而且
 # 对外只经 nginx-gateway 反代），所以健康检查改为容器内自测 + 公网端到端。
 echo ">>> Health check..."
-ssh "$REMOTE_HOST" '
+ssh "${SSH_OPTS[@]}" "$REMOTE_HOST" '
   for i in $(seq 1 30); do
     docker exec org-diagnosis-api curl -sf http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break
     sleep 2
