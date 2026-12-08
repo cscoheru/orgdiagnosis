@@ -427,6 +427,19 @@ def api_anonymous_get(request: Request, share_token: str,
     if props.get("status") != "published":
         raise HTTPException(403, "问卷尚未发布")
 
+    # 同一台设备提交过就不再显示表单：手机扫码场景下防止重复作答。
+    # 必须在口令门之前算：人做完了关掉浏览器，第二天再扫一次码，
+    # 屏幕上该是「已完成」而不是又一张口令输入框（口令还存在 localStorage 里，
+    # 但换了设备/清了缓存就取不到，只有设备这一层判断不依赖客户端状态）。
+    already_submitted = False
+    if device_id and _DEVICE_RE.fullmatch(device_id):
+        from app.services.assessment_service import find_response_by_participant
+
+        existing = find_response_by_participant(survey["_key"], f"anon_{device_id}")
+        already_submitted = bool(
+            existing and existing.get("properties", {}).get("status") == "submitted"
+        )
+
     # 访问口令：没给或给错都不下发题目，只回「需要口令」。
     # 题目、章节、身份字段一个都不给——否则前端把结构缓存下来，口令就形同虚设。
     # 优先取请求头：口令放进 URL 会落到 nginx 访问日志里。
@@ -436,7 +449,7 @@ def api_anonymous_get(request: Request, share_token: str,
     ):
         return {
             "requires_code": True,
-            "already_submitted": False,
+            "already_submitted": already_submitted,
             "survey": {
                 "title": props.get("title", ""),
                 "description": "",
@@ -448,16 +461,6 @@ def api_anonymous_get(request: Request, share_token: str,
             "questions": [],
             "collect_identity": [],
         }
-
-    # 同一台设备提交过就不再显示表单：手机扫码场景下防止重复作答。
-    already_submitted = False
-    if device_id and _DEVICE_RE.fullmatch(device_id):
-        from app.services.assessment_service import find_response_by_participant
-
-        existing = find_response_by_participant(survey["_key"], f"anon_{device_id}")
-        already_submitted = bool(
-            existing and existing.get("properties", {}).get("status") == "submitted"
-        )
 
     return {
         "requires_code": False,

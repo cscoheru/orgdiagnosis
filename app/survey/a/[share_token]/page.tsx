@@ -30,24 +30,32 @@ function resolveView(): ViewMode {
   if (typeof window === 'undefined') return 'm';
   const param = new URLSearchParams(window.location.search).get('view');
   if (param === 'm' || param === 't' || param === 'd') return param;
-  // 有人直接转发裸链接时按屏宽兜底，不至于在电脑上报错
+  // 默认只有一个链接，按屏宽自动选版式：手机上「一屏一题」，平板字更大，
+  // 电脑整页平铺。放在打开时判断——填答中途旋转屏幕不重排版，免得答案位置乱跳。
   const width = window.innerWidth;
   return width < 768 ? 'm' : width < 1100 ? 't' : 'd';
 }
 
-function readSession(key: string): string {
+/**
+ * 本地存储：口令与「已读卷首」标记都放 localStorage。
+ *
+ * 放 sessionStorage 时关掉浏览器就丢：人上午填一半、下午再扫码，又得重输口令、
+ * 重看 20 秒说明。作答草稿（SurveyFillForm 的 draftKey）本来就在 localStorage，
+ * 两处口径也该一致。按问卷 token 分键，换问卷不会串。
+ */
+function readLocal(key: string): string {
   try {
-    return window.sessionStorage.getItem(key) || '';
+    return window.localStorage.getItem(key) || '';
   } catch {
     return '';
   }
 }
 
-function writeSession(key: string, value: string) {
+function writeLocal(key: string, value: string) {
   try {
-    if (value) window.sessionStorage.setItem(key, value);
-    else window.sessionStorage.removeItem(key);
-  } catch { /* 隐私模式下 sessionStorage 不可用，刷新后重填一次即可 */ }
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch { /* 隐私模式下 localStorage 不可用，重新输一次口令即可 */ }
 }
 
 export default function AnonymousSurveyPage() {
@@ -105,16 +113,18 @@ export default function AnonymousSurveyPage() {
     if (!deviceId) return;
     (async () => {
       try {
-        const saved = readSession(codeKey);
+        const saved = readLocal(codeKey);
         const payload = await getAnonymousSurvey(shareToken, deviceId, saved || null);
         setData(payload);
-        if (payload.requires_code) {
-          // 本次没带口令，或口令已被改过：退回口令页，并丢掉失效的缓存
-          writeSession(codeKey, '');
-          setStage('code');
-        } else if (payload.already_submitted) {
+        if (payload.already_submitted) {
+          // 这台设备已经交过卷：扫码或点链接直接给完成页，不再要口令。
+          // 判断依据在服务端（作答记录里的设备码），换浏览器也认。
           setStage('submitted');
-        } else if (readSession(ackKey)) {
+        } else if (payload.requires_code) {
+          // 本次没带口令，或口令已被改过：退回口令页，并丢掉失效的缓存
+          writeLocal(codeKey, '');
+          setStage('code');
+        } else if (readLocal(ackKey)) {
           setAccessCode(saved);
           setStage('form');
         } else {
@@ -154,12 +164,12 @@ export default function AnonymousSurveyPage() {
         setCodeError('访问口令不正确，请核对后重试');
         return;
       }
-      writeSession(codeKey, code);
+      writeLocal(codeKey, code);
       setAccessCode(code);
       setData(payload);
       setStage(payload.already_submitted
         ? 'submitted'
-        : readSession(ackKey) ? 'form' : 'intro');
+        : readLocal(ackKey) ? 'form' : 'intro');
     } catch (e) {
       const raw = e instanceof Error ? e.message : '校验失败，请稍后重试';
       setCodeError(raw.includes('429') ? '尝试过于频繁，请等一分钟后再试' : raw);
@@ -169,7 +179,7 @@ export default function AnonymousSurveyPage() {
   };
 
   const startFilling = () => {
-    writeSession(ackKey, '1');
+    writeLocal(ackKey, '1');
     setStage('form');
   };
 
@@ -186,7 +196,7 @@ export default function AnonymousSurveyPage() {
       }
       // 口令在作答期间被改过：回口令页重取，不要把人卡死在表单上。
       if (message.includes('口令')) {
-        writeSession(codeKey, '');
+        writeLocal(codeKey, '');
         setAccessCode('');
         setCodeInput('');
         setCodeError('访问口令已失效，请重新输入');
@@ -221,8 +231,8 @@ export default function AnonymousSurveyPage() {
       <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4">
         <div className="bg-white rounded-2xl shadow-sm p-8 max-w-md text-center">
           <div className="text-4xl mb-4">&#10003;</div>
-          <h2 className="text-xl font-bold text-gray-900 mb-2">提交成功</h2>
-          <p className="text-sm text-gray-500">感谢您的配合，可以关闭此页面。</p>
+          <h2 className="text-xl font-bold text-gray-900 mb-2">您已完成问卷</h2>
+          <p className="text-sm text-gray-500">感谢参与！可以关闭此页面。</p>
         </div>
       </div>
     );

@@ -950,3 +950,35 @@ def test_anonymous_submit_rechecks_code(monkeypatch):
             survey_tools.api_anonymous_submit(request=None, share_token="t",
                                               data=data, x_access_code=header_code)
         assert exc.value.status_code == 403
+
+
+def test_anonymous_get_reports_finished_device_before_asking_for_code(monkeypatch):
+    """做完问卷的人再扫码，应该直接看到「已完成」，而不是又被要一次口令。
+
+    设备是否交过卷，必须在口令门之前判断：口令存在填答人的浏览器里，
+    关了浏览器/清了缓存就没了，只有服务端这条作答记录是可靠的。
+    """
+    from app.api.v1 import survey_tools
+    from app.services import assessment_service
+    from app.services.survey import ops
+
+    monkeypatch.setattr(survey_tools.limiter, "enabled", False)
+    monkeypatch.setattr(survey_tools.ops, "find_survey_by_share_token",
+                        lambda token: _anon_survey(access_code_hash=ops.hash_access_code("特曲2026")))
+
+    seen = {}
+
+    def fake_find(survey_key, participant_key):
+        seen["args"] = (survey_key, participant_key)
+        return {"properties": {"status": "submitted"}}
+
+    monkeypatch.setattr(assessment_service, "find_response_by_participant", fake_find)
+
+    locked = survey_tools.api_anonymous_get(request=None, share_token="t",
+                                            device_id="device-abcdef12", access_code=None,
+                                            x_access_code=None)
+    assert locked["requires_code"] is True
+    assert locked["already_submitted"] is True
+    # 仍然不下发题目：交没交卷和能不能看题是两件事
+    assert locked["questions"] == [] and locked["sections"] == []
+    assert seen["args"] == ("s1", "anon_device-abcdef12")
