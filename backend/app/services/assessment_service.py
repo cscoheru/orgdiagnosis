@@ -1157,6 +1157,7 @@ def compute_survey_stats(survey_key: str) -> dict:
     single_questions = [q for q in questions if q.get("type") == "single" and q.get("id")]
     counters: dict[str, dict[str, int]] = {q["id"]: {} for q in single_questions}
     by_day: dict[str, int] = {}
+    durations: list[int] = []
     for response in responses:
         props = response.get("properties", {})
         if props.get("status") != "submitted":
@@ -1164,6 +1165,9 @@ def compute_survey_stats(survey_key: str) -> dict:
         day = str(props.get("submitted_at") or "")[:10]
         if day:
             by_day[day] = by_day.get(day, 0) + 1
+        duration = props.get("duration_seconds")
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+            durations.append(int(duration))
         answers = props.get("answers") or {}
         for qid, counter in counters.items():
             raw = answers.get(qid)
@@ -1194,6 +1198,42 @@ def compute_survey_stats(survey_key: str) -> dict:
             "unanswered": counter.get("", 0) + unmatched,
             "total": submitted_responses,
         }
+
+    # 答题时长：只有前端计时有效（30 秒—4 小时）的作答才落库，其余算「未计时」。
+    # 分桶是为了让顾问一眼看到「秒填」那一撮人，而不是只看平均值被拉平。
+    duration_buckets = [
+        ("lt2", "<2 分钟", 0, 120),
+        ("2to5", "2—5 分钟", 120, 300),
+        ("5to10", "5—10 分钟", 300, 600),
+        ("10to20", "10—20 分钟", 600, 1200),
+        ("gt20", "20 分钟以上", 1200, None),
+    ]
+    bucket_counts = [
+        {
+            "key": key,
+            "label": label,
+            "count": sum(
+                1 for d in durations
+                if d >= low and (high is None or d < high)
+            ),
+        }
+        for key, label, low, high in duration_buckets
+    ]
+    durations.sort()
+    median_seconds = None
+    if durations:
+        mid = len(durations) // 2
+        median_seconds = (
+            durations[mid]
+            if len(durations) % 2
+            else (durations[mid - 1] + durations[mid]) / 2
+        )
+    duration_stats = {
+        "n": len(durations),
+        "median_seconds": median_seconds,
+        "buckets": bucket_counts,
+        "unknown": submitted_responses - len(durations),
+    }
 
     # 人群题优先用 scoring_model 里声明的分层字段；没有声明就退到第一道单选题。
     scoring = (survey or {}).get("properties", {}).get("scoring_model") or {}
@@ -1227,6 +1267,7 @@ def compute_survey_stats(survey_key: str) -> dict:
         "zone_question_id": zone_question_id,
         "by_question": by_question,
         "by_day": by_day,
+        "duration": duration_stats,
         "segment_question_id": segment_question_id,
     }
 

@@ -505,6 +505,12 @@ function TrackingView({
     .filter(b => b.options.some(o => o.count > 0));
   const dayEntries = Object.entries(stats.by_day || {}).sort((a, b) => a[0].localeCompare(b[0]));
   const dayMax = Math.max(1, ...dayEntries.map(([, n]) => n));
+  const duration = stats.duration;
+  const medianLabel = duration?.median_seconds == null
+    ? ''
+    : duration.median_seconds < 60
+      ? `${Math.round(duration.median_seconds)} 秒`
+      : `${(duration.median_seconds / 60).toFixed(1)} 分钟`;
 
   // Recent completions
   const recentCompletions = participants
@@ -590,6 +596,36 @@ function TrackingView({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* 答题时长：秒填的人会落在前两桶，是催收/改题的直接依据 */}
+      {duration && duration.n > 0 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <div className="flex items-baseline justify-between mb-1">
+            <h3 className="text-sm font-semibold text-gray-800">答题时长</h3>
+            <span className="text-xs text-gray-400">中位数 {medianLabel}</span>
+          </div>
+          <p className="text-xs text-gray-400 mb-3">
+            用于识别秒填与敷衍作答；按填答人本机计时，续答接着算（上限 4 小时）。
+          </p>
+          <div className="space-y-2">
+            {duration.buckets.map(b => {
+              const ratio = duration.n > 0 ? b.count / duration.n : 0;
+              return (
+                <div key={b.key} className="flex items-center gap-3">
+                  <span className="text-xs text-gray-500 w-24 flex-shrink-0">{b.label}</span>
+                  <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-amber-500 rounded-full" style={{ width: `${ratio * 100}%` }} />
+                  </div>
+                  <span className="text-xs text-gray-600 w-10 text-right flex-shrink-0">{b.count} 份</span>
+                </div>
+              );
+            })}
+          </div>
+          {duration.unknown > 0 && (
+            <p className="text-xs text-gray-400 mt-3">未计时：{duration.unknown} 份（旧数据或时长异常）</p>
+          )}
         </div>
       )}
 

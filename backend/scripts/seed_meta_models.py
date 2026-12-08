@@ -885,6 +885,7 @@ META_MODELS = [
             {"field_name": "answered_count", "field_type": "integer", "is_required": False, "description": "已答题数"},
             {"field_name": "total_count", "field_type": "integer", "is_required": False, "description": "应答题数"},
             {"field_name": "survey_version", "field_type": "string", "is_required": False, "description": "作答时的问卷题目版本指纹"},
+            {"field_name": "duration_seconds", "field_type": "integer", "is_required": False, "description": "答题时长（秒，前端计时，仅用于汇总统计）"},
         ],
         "description": "问卷管理 — 测评作答回收",
     },

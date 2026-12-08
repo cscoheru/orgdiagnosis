@@ -43,6 +43,9 @@ function resolveView(): ViewMode {
  * 重看 20 秒说明。作答草稿（SurveyFillForm 的 draftKey）本来就在 localStorage，
  * 两处口径也该一致。按问卷 token 分键，换问卷不会串。
  */
+/** 答题时长的上限：超过 4 小时按新的一次作答算（隔夜续答的空档不计入时长）。 */
+const MAX_DURATION_SECONDS = 4 * 3600;
+
 function readLocal(key: string): string {
   try {
     return window.localStorage.getItem(key) || '';
@@ -63,6 +66,8 @@ export default function AnonymousSurveyPage() {
   const shareToken = params.share_token as string;
   const codeKey = `survey_code_${shareToken}`;
   const ackKey = `survey_intro_ack_${shareToken}`;
+  // 答题计时的起点；超过 4 小时按新的一次作答重算（隔夜续答的空档不算时长）。
+  const startedKey = `survey_started_${shareToken}`;
 
   const [view, setView] = useState<ViewMode>('m');
   const [stage, setStage] = useState<Stage>('loading');
@@ -183,9 +188,37 @@ export default function AnonymousSurveyPage() {
     setStage('form');
   };
 
+  // 进入表单时记下开始时间：只在 local 存一个时间戳，不采集任何内容。
+  // 中途关掉再回来（4 小时内）接着算；超过 4 小时视为新的一次作答。
+  useEffect(() => {
+    if (stage !== 'form') return;
+    try {
+      const saved = Number(window.localStorage.getItem(startedKey) || 0);
+      if (!saved || Date.now() - saved > MAX_DURATION_SECONDS * 1000) {
+        window.localStorage.setItem(startedKey, String(Date.now()));
+      }
+    } catch { /* 隐私模式下存不了：提交时按时长未知处理 */ }
+  }, [stage, startedKey]);
+
+  // 提交时算出本次答题秒数；与服务端同一区间（30 秒—4 小时），越界就当没计时。
+  const readDurationSeconds = (): number | undefined => {
+    try {
+      const started = Number(window.localStorage.getItem(startedKey) || 0);
+      if (!started) return undefined;
+      const seconds = Math.round((Date.now() - started) / 1000);
+      return seconds >= 30 && seconds <= MAX_DURATION_SECONDS ? seconds : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   const handleSubmit = async (answers: SurveyAnswers, identity: Record<string, string>) => {
     try {
-      await submitAnonymousSurvey(shareToken, answers, identity, deviceId || undefined, accessCode || null);
+      await submitAnonymousSurvey(
+        shareToken, answers, identity, deviceId || undefined, accessCode || null,
+        readDurationSeconds(),
+      );
+      try { window.localStorage.removeItem(startedKey); } catch { /* 清不掉也不影响已完成状态 */ }
       setStage('submitted');
     } catch (e) {
       const message = e instanceof Error ? e.message : '';

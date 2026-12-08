@@ -83,6 +83,18 @@ def _clean_identity(raw: dict, collect_identity: list[dict]) -> dict[str, str]:
     return ops.clean_identity(raw, collect_identity)
 
 
+def _duration_seconds(value) -> int | None:
+    """答题时长只做区间钳制：<30 秒或 >4 小时视为无效。
+
+    时长来自前端计时（localStorage 时间戳），可被篡改，只用于「按人群看是否
+    认真作答」这类汇总统计，不参与计分，也不写进任何个人评价。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    seconds = int(value)
+    return seconds if 30 <= seconds <= 4 * 3600 else None
+
+
 def _base_url(request: Request, override: str | None = None) -> str:
     """对外链接的根地址。
 
@@ -539,6 +551,19 @@ def api_anonymous_submit(request: Request, share_token: str, data: dict,
     # 落库裁剪后的答案：被条件隐藏的题不保存，详情页与计分口径才一致。
     answers = grade["answers"]
 
+    # 答题时长：前端从进入表单开始计时，续答也接着算。无效值不落库，
+    # 统计里单独记成「未计时」，不把无效值当成 0 秒。
+    duration_seconds = _duration_seconds(data.get("duration_seconds"))
+    extra_props = {
+        "identity": identity,
+        "scoring_result": grade["scoring_result"],
+        "answered_count": grade["answered_count"],
+        "total_count": grade["total_count"],
+        "survey_version": ops.fingerprint(questions),
+    }
+    if duration_seconds is not None:
+        extra_props["duration_seconds"] = duration_seconds
+
     # 锁内二次检查：并发提交时只允许一个请求落库。
     with submit_lock(survey["_key"], submission_id):
         existing = find_response_by_participant(survey["_key"], submission_id)
@@ -553,13 +578,7 @@ def api_anonymous_submit(request: Request, share_token: str, data: dict,
             template="custom",
             answers=answers,
             status="submitted",
-            extra_props={
-                "identity": identity,
-                "scoring_result": grade["scoring_result"],
-                "answered_count": grade["answered_count"],
-                "total_count": grade["total_count"],
-                "survey_version": ops.fingerprint(questions),
-            },
+            extra_props=extra_props,
         )
     return {"submitted": True, "response_key": response["_key"]}
 

@@ -223,6 +223,13 @@ export interface SurveyStats {
   by_question?: Record<string, SurveyQuestionBreakdown>;
   /** 每日提交份数，日期为 YYYY-MM-DD（服务器时区） */
   by_day?: Record<string, number>;
+  /** 答题时长分布：只统计前端计时有效（30 秒—4 小时）的作答，其余计入 unknown */
+  duration?: {
+    n: number;
+    median_seconds: number | null;
+    buckets: { key: string; label: string; count: number }[];
+    unknown: number;
+  };
   /** 用来做人群分层的那道单选题（默认取 scoring_model 声明的分层字段） */
   segment_question_id?: string | null;
 }

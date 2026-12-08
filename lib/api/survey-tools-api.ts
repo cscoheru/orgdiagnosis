@@ -194,6 +194,7 @@ export async function submitAnonymousSurvey(
   identity: Record<string, string> = {},
   deviceId?: string,
   accessCode?: string | null,
+  durationSeconds?: number,
 ): Promise<{ submitted: boolean; response_key: string }> {
   return jsonFetch(`/api/v1/assessment/surveys/public/a/${shareToken}/submit`, {
     method: 'POST',
@@ -202,7 +203,12 @@ export async function submitAnonymousSurvey(
       ...(deviceId ? { 'X-Device-Id': deviceId } : {}),
       ...accessCodeHeaders(accessCode),
     },
-    body: JSON.stringify({ answers, identity, ...(deviceId ? { device_id: deviceId } : {}) }),
+    body: JSON.stringify({
+      answers,
+      identity,
+      ...(deviceId ? { device_id: deviceId } : {}),
+      ...(durationSeconds ? { duration_seconds: durationSeconds } : {}),
+    }),
   });
 }
 

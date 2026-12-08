@@ -705,6 +705,52 @@ def test_stats_breakdown_by_single_question(install):
     assert stats["by_day"] == {"2026-12-08": 2, "2026-12-09": 1}
 
 
+def test_stats_duration_buckets(install):
+    """答题时长按桶统计；没有有效计时的作答不能被当成 0 秒。"""
+    install(FakeSvc([
+        _obj("s1", "Assessment_Survey", questions=[
+            {"id": "S1", "type": "single", "title": "岗位", "options": [{"value": "1", "label": "A"}]},
+        ]),
+        _obj("r1", "Assessment_Response", survey_id="s1", participant_key="anon_a",
+             status="submitted", answers={}, duration_seconds=60),
+        _obj("r2", "Assessment_Response", survey_id="s1", participant_key="anon_b",
+             status="submitted", answers={}, duration_seconds=240),
+        _obj("r3", "Assessment_Response", survey_id="s1", participant_key="anon_c",
+             status="submitted", answers={}, duration_seconds=600),
+        _obj("r4", "Assessment_Response", survey_id="s1", participant_key="anon_d",
+             status="submitted", answers={}),
+    ]))
+    duration = compute_survey_stats("s1")["duration"]
+    assert duration["n"] == 3
+    assert duration["unknown"] == 1
+    assert duration["median_seconds"] == 240
+    assert {b["key"]: b["count"] for b in duration["buckets"]} == {
+        "lt2": 1, "2to5": 1, "5to10": 0, "10to20": 1, "gt20": 0,
+    }
+
+
+def test_duration_seconds_clamped():
+    """前端计时可被篡改：只接受 30 秒—4 小时，越界一律按未计时处理。"""
+    from app.api.v1.survey_tools import _duration_seconds
+
+    assert _duration_seconds(29) is None
+    assert _duration_seconds(30) == 30
+    assert _duration_seconds(4 * 3600) == 4 * 3600
+    assert _duration_seconds(4 * 3600 + 1) is None
+    assert _duration_seconds("120") is None
+    assert _duration_seconds(True) is None
+    assert _duration_seconds(None) is None
+
+
+def test_response_meta_model_declares_duration_seconds():
+    """白名单会静默丢弃未声明字段：删掉声明时这条测试必须先红。"""
+    from scripts.seed_meta_models import META_MODELS
+
+    response = next(m for m in META_MODELS if m["model_key"] == "Assessment_Response")
+    fields = {f["field_name"] for f in response["fields"]}
+    assert "duration_seconds" in fields
+
+
 def test_multi_requires_at_least_two():
     """多选题默认至少 2 项；显式 min_select=1 可放宽。"""
     q = {"id": "M1", "type": "multi", "title": "多选", "required": True,
