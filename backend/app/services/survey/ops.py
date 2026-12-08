@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
 from typing import Any
 
@@ -14,6 +16,61 @@ from app.services.survey.question_types import completion, fingerprint, validate
 from app.services.survey.roster import parse_roster
 from app.services.survey.scale_generator import generate_scale, summarize
 from app.services.survey.scoring import aggregate, score_response
+
+
+# ──────────────────────────────────────────────
+# 访问口令（匿名共享链接）
+# ──────────────────────────────────────────────
+# 口令是发给全体填答人的共享串，不是个人凭证。仍然只存哈希：数据库被读走时
+# 至少不能直接拿去填别的问卷，也避免明文口令出现在导出、备份和日志里。
+_ACCESS_ITERATIONS = 260_000
+_ACCESS_MAX_LEN = 64
+
+
+def hash_access_code(code: str) -> str:
+    """把访问口令存成 PBKDF2-SHA256，格式与 admin_auth 一致。"""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), salt, _ACCESS_ITERATIONS)
+    return f"pbkdf2_sha256${_ACCESS_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_access_code(stored: str | None, code: str | None) -> bool:
+    """常量时间比对。**未设口令时一律放行**——不设口令是问卷的默认状态。
+
+    哈希格式异常也返回 False：宁可把填答人挡在门外让人工发现，也不要因为
+    库里存了脏数据就静默变成"没有口令"。
+    """
+    if not stored:
+        return True
+    if not code:
+        return False
+    try:
+        scheme, iterations, salt_hex, digest_hex = stored.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", str(code).strip().encode("utf-8"),
+            bytes.fromhex(salt_hex), int(iterations),
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+def requires_access_code(props: dict | None) -> bool:
+    return bool((props or {}).get("access_code_hash"))
+
+
+def set_access_code(survey_key: str, code: str | None) -> dict:
+    """设置或清除访问口令。空串／None 表示不设口令。"""
+    from app.services.assessment_service import update_survey
+
+    cleaned = (code or "").strip()
+    if len(cleaned) > _ACCESS_MAX_LEN:
+        raise ValueError(f"访问口令不超过 {_ACCESS_MAX_LEN} 个字符")
+    return update_survey(survey_key, {
+        "access_code_hash": hash_access_code(cleaned) if cleaned else "",
+    })
 
 
 def preview_docx_import(data: bytes, filename: str) -> dict:

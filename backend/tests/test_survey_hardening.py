@@ -817,3 +817,136 @@ def test_confirm_roster_does_not_shadow_survey_key(monkeypatch):
     assert captured["survey_key"] == "S1"
     assert result["created"] == 1
     assert captured["rows"][0]["extra"] == {"城市": "枣庄", "排名": "1"}
+
+
+# ---------------------------------------------------------------------------
+# 匿名共享链接的访问口令
+# ---------------------------------------------------------------------------
+
+def test_access_code_hash_roundtrip():
+    from app.services.survey import ops
+
+    stored = ops.hash_access_code("泸州特曲2026")
+    assert stored.startswith("pbkdf2_sha256$")
+    assert "泸州特曲2026" not in stored          # 明文口令不落库
+    assert ops.verify_access_code(stored, "泸州特曲2026")
+    assert ops.verify_access_code(stored, "  泸州特曲2026  ")  # 粘贴带空格不算错
+    assert not ops.verify_access_code(stored, "泸州特曲2025")
+    assert not ops.verify_access_code(stored, "")
+    assert not ops.verify_access_code(stored, None)
+
+
+def test_access_code_is_salted():
+    from app.services.survey import ops
+
+    # 同口令两次哈希必须不同：否则拿到库就能用彩虹表反推一批问卷的口令
+    assert ops.hash_access_code("same") != ops.hash_access_code("same")
+
+
+def test_no_access_code_means_open():
+    from app.services.survey import ops
+
+    assert ops.verify_access_code("", "随便填")
+    assert ops.verify_access_code(None, None)
+    assert not ops.requires_access_code({})
+    assert not ops.requires_access_code({"access_code_hash": ""})
+    assert ops.requires_access_code({"access_code_hash": ops.hash_access_code("x")})
+
+
+def test_corrupt_access_code_hash_fails_closed():
+    from app.services.survey import ops
+
+    # 库里存了脏数据时宁可把填答人挡在门外，也不要静默变成「没有口令」
+    for stored in ("md5$1$aa$bb", "pbkdf2_sha256$notanint$aa$bb", "garbage", "a$b$c"):
+        assert not ops.verify_access_code(stored, "x"), stored
+
+
+def test_set_access_code_validates_and_clears(install):
+    from app.services.survey import ops
+
+    fake = install(FakeSvc([
+        _obj("s1", "Assessment_Survey", questions=[_single("A1")], status="draft"),
+    ]))
+    with pytest.raises(ValueError):
+        ops.set_access_code("s1", "x" * 65)
+
+    ops.set_access_code("s1", "  口令  ")
+    props = fake.store["s1"]["properties"]
+    assert ops.requires_access_code(props)
+    assert ops.verify_access_code(props["access_code_hash"], "口令")
+
+    ops.set_access_code("s1", "")
+    assert fake.store["s1"]["properties"]["access_code_hash"] == ""
+    assert not ops.requires_access_code(fake.store["s1"]["properties"])
+
+
+def _anon_survey(**extra) -> dict:
+    props = {
+        "anonymous": True, "status": "published", "title": "测试问卷",
+        "description": "卷首说明", "questions": [_single("A1")],
+        "sections": [], "collect_identity": [],
+    }
+    props.update(extra)
+    return {"_key": "s1", "model_key": "Assessment_Survey", "properties": props}
+
+
+def test_anonymous_get_withholds_questions_until_code_matches(monkeypatch):
+    from app.api.v1 import survey_tools
+    from app.services.survey import ops
+
+    monkeypatch.setattr(survey_tools.limiter, "enabled", False)
+    monkeypatch.setattr(survey_tools.ops, "find_survey_by_share_token",
+                        lambda token: _anon_survey(access_code_hash=ops.hash_access_code("特曲2026")))
+
+    locked = survey_tools.api_anonymous_get(request=None, share_token="t",
+                                                device_id=None, access_code=None, x_access_code=None)
+    assert locked["requires_code"] is True
+    # 题目、章节、身份字段、卷首说明一个都不给——否则前端缓存下来口令就形同虚设
+    assert locked["questions"] == [] and locked["sections"] == []
+    assert locked["collect_identity"] == []
+    assert locked["survey"]["description"] == ""
+    assert locked["survey"]["title"] == "测试问卷"   # 标题要留着，口令页才知道自己在填什么
+
+    wrong = survey_tools.api_anonymous_get(request=None, share_token="t",
+                                               device_id=None, access_code=None, x_access_code="猜的")
+    assert wrong["requires_code"] is True and wrong["questions"] == []
+
+    opened = survey_tools.api_anonymous_get(request=None, share_token="t",
+                                                device_id=None, access_code=None, x_access_code="特曲2026")
+    assert opened["requires_code"] is False
+    assert [q["id"] for q in opened["questions"]] == ["A1"]
+    assert opened["survey"]["description"] == "卷首说明"
+
+
+def test_anonymous_get_without_code_setting_is_open(monkeypatch):
+    from app.api.v1 import survey_tools
+
+    monkeypatch.setattr(survey_tools.limiter, "enabled", False)
+    monkeypatch.setattr(survey_tools.ops, "find_survey_by_share_token",
+                        lambda token: _anon_survey())
+
+    result = survey_tools.api_anonymous_get(request=None, share_token="t",
+                                             device_id=None, access_code=None, x_access_code=None)
+    assert result["requires_code"] is False
+    assert [q["id"] for q in result["questions"]] == ["A1"]
+
+
+def test_anonymous_submit_rechecks_code(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import survey_tools
+    from app.services.survey import ops
+
+    monkeypatch.setattr(survey_tools.limiter, "enabled", False)
+    monkeypatch.setattr(survey_tools.ops, "find_survey_by_share_token",
+                        lambda token: _anon_survey(access_code_hash=ops.hash_access_code("特曲2026")))
+
+    # 只卡读取是不够的：拿到 share_token 的人直接 POST 就能绕过
+    for header_code, body_code in ((None, None), ("猜的", None), (None, "猜的")):
+        data = {"answers": {"A1": "1"}}
+        if body_code:
+            data["access_code"] = body_code
+        with pytest.raises(HTTPException) as exc:
+            survey_tools.api_anonymous_submit(request=None, share_token="t",
+                                              data=data, x_access_code=header_code)
+        assert exc.value.status_code == 403

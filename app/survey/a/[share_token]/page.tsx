@@ -4,22 +4,75 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import SurveyFillForm from '@/components/assessment/survey/SurveyFillForm';
 import { getAnonymousSurvey, submitAnonymousSurvey } from '@/lib/api/survey-tools-api';
-import type { GenericPublicSurvey, SurveyAnswers } from '@/types/survey';
+import type { AnonymousSurveyData } from '@/lib/api/survey-tools-api';
+import type { SurveyAnswers } from '@/types/survey';
+
+/**
+ * 匿名共享链接的填写页。
+ *
+ * 三道门，顺序不能换：
+ *   口令 → 卷首说明（20 秒倒计时）→ 题目。
+ * 口令在服务端校验：没给对时接口不下发题目，所以这里拿到的 questions 一定是空的，
+ * 前端只是照着 requires_code 渲染口令页。
+ *
+ * 三个版式共用同一个 share_token，作答落进同一份问卷：
+ *   ?view=m 手机  一屏一题，窄栏
+ *   ?view=t 平板  一屏一题，宽栏 + 大字号（举在手里离眼睛更远）
+ *   ?view=d 桌面  整页平铺，矩阵题用真表格
+ */
+type ViewMode = 'm' | 't' | 'd';
+type Stage = 'loading' | 'code' | 'intro' | 'form' | 'submitted' | 'error';
+
+/** 卷首说明的强制阅读时长：读完才放行进入题目。 */
+const INTRO_SECONDS = 20;
+
+function resolveView(): ViewMode {
+  if (typeof window === 'undefined') return 'm';
+  const param = new URLSearchParams(window.location.search).get('view');
+  if (param === 'm' || param === 't' || param === 'd') return param;
+  // 有人直接转发裸链接时按屏宽兜底，不至于在电脑上报错
+  const width = window.innerWidth;
+  return width < 768 ? 'm' : width < 1100 ? 't' : 'd';
+}
+
+function readSession(key: string): string {
+  try {
+    return window.sessionStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSession(key: string, value: string) {
+  try {
+    if (value) window.sessionStorage.setItem(key, value);
+    else window.sessionStorage.removeItem(key);
+  } catch { /* 隐私模式下 sessionStorage 不可用，刷新后重填一次即可 */ }
+}
 
 export default function AnonymousSurveyPage() {
   const params = useParams();
   const shareToken = params.share_token as string;
+  const codeKey = `survey_code_${shareToken}`;
+  const ackKey = `survey_intro_ack_${shareToken}`;
 
-  const [data, setData] = useState<GenericPublicSurvey | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<ViewMode>('m');
+  const [stage, setStage] = useState<Stage>('loading');
+  const [data, setData] = useState<AnonymousSurveyData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [accessCode, setAccessCode] = useState('');
+
+  const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [countdown, setCountdown] = useState(INTRO_SECONDS);
 
   // 终端唯一识别码：浏览器生成的随机 ID，用于断点续答与「同一手机只提交一次」。
   // 同时写入 localStorage 和第一方 cookie：localStorage 被清/隐私模式时 cookie
   // 还能兜底；两者都没有才生成新 ID。不使用硬件指纹，不采集可识别信息。
   useEffect(() => {
+    setView(resolveView());
     const KEY = 'survey_device_id';
     const readCookie = (): string => {
       const match = document.cookie.split('; ').find((item) => item.startsWith(`${KEY}=`));
@@ -52,28 +105,109 @@ export default function AnonymousSurveyPage() {
     if (!deviceId) return;
     (async () => {
       try {
-        const payload = await getAnonymousSurvey(shareToken, deviceId);
+        const saved = readSession(codeKey);
+        const payload = await getAnonymousSurvey(shareToken, deviceId, saved || null);
         setData(payload);
-        if (payload.already_submitted) setSubmitted(true);
+        if (payload.requires_code) {
+          // 本次没带口令，或口令已被改过：退回口令页，并丢掉失效的缓存
+          writeSession(codeKey, '');
+          setStage('code');
+        } else if (payload.already_submitted) {
+          setStage('submitted');
+        } else if (readSession(ackKey)) {
+          setAccessCode(saved);
+          setStage('form');
+        } else {
+          setAccessCode(saved);
+          setStage('intro');
+        }
       } catch (e) {
-        setError(e instanceof Error ? e.message : '加载失败');
-      } finally {
-        setLoading(false);
+        const raw = e instanceof Error ? e.message : '加载失败';
+        // 限流是 429：扫码当天几百人同时打开时偶发，提示要能看懂、能自己重试。
+        setError(raw.includes('429') ? '当前访问人数较多，请稍等几秒刷新重试' : raw);
+        setStage('error');
       }
     })();
-  }, [shareToken, deviceId]);
+  }, [shareToken, deviceId, codeKey, ackKey]);
 
-  if (loading || !deviceId) {
+  // 卷首说明的倒计时：到 0 才放开「开始填写」。
+  useEffect(() => {
+    if (stage !== 'intro') return;
+    setCountdown(INTRO_SECONDS);
+    const timer = setInterval(() => {
+      setCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [stage]);
+
+  const verifyCode = async () => {
+    const code = codeInput.trim();
+    if (!code) {
+      setCodeError('请输入访问口令');
+      return;
+    }
+    setVerifying(true);
+    setCodeError(null);
+    try {
+      const payload = await getAnonymousSurvey(shareToken, deviceId || undefined, code);
+      if (payload.requires_code) {
+        setCodeError('访问口令不正确，请核对后重试');
+        return;
+      }
+      writeSession(codeKey, code);
+      setAccessCode(code);
+      setData(payload);
+      setStage(payload.already_submitted
+        ? 'submitted'
+        : readSession(ackKey) ? 'form' : 'intro');
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : '校验失败，请稍后重试';
+      setCodeError(raw.includes('429') ? '尝试过于频繁，请等一分钟后再试' : raw);
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const startFilling = () => {
+    writeSession(ackKey, '1');
+    setStage('form');
+  };
+
+  const handleSubmit = async (answers: SurveyAnswers, identity: Record<string, string>) => {
+    try {
+      await submitAnonymousSurvey(shareToken, answers, identity, deviceId || undefined, accessCode || null);
+      setStage('submitted');
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '';
+      // 服务端 409：本设备已经提交过。直接显示完成页，而不是停在表单上。
+      if (message.includes('已完成')) {
+        setStage('submitted');
+        return;
+      }
+      // 口令在作答期间被改过：回口令页重取，不要把人卡死在表单上。
+      if (message.includes('口令')) {
+        writeSession(codeKey, '');
+        setAccessCode('');
+        setCodeInput('');
+        setCodeError('访问口令已失效，请重新输入');
+        setStage('code');
+        return;
+      }
+      throw e;
+    }
+  };
+
+  if (stage === 'loading' || !deviceId) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center">
         <div className="w-6 h-6 border-2 border-gray-800 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
-  if (error || !data) {
+  if (stage === 'error' || !data) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+      <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4">
         <div className="bg-white rounded-2xl shadow-sm p-8 max-w-md text-center">
           <p className="text-sm text-red-600">{error || '问卷不存在'}</p>
           <p className="text-xs text-gray-400 mt-2">请向项目组索取新的链接</p>
@@ -82,13 +216,80 @@ export default function AnonymousSurveyPage() {
     );
   }
 
-  if (submitted) {
+  if (stage === 'submitted') {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+      <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4">
         <div className="bg-white rounded-2xl shadow-sm p-8 max-w-md text-center">
           <div className="text-4xl mb-4">&#10003;</div>
           <h2 className="text-xl font-bold text-gray-900 mb-2">提交成功</h2>
           <p className="text-sm text-gray-500">感谢您的配合，可以关闭此页面。</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === 'code') {
+    return (
+      <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4">
+        <div className="bg-white rounded-2xl shadow-sm p-6 sm:p-8 w-full max-w-sm">
+          <h1 className="text-base sm:text-lg font-bold text-gray-900">{data.survey.title}</h1>
+          <p className="text-sm text-gray-500 mt-2">
+            本问卷需要访问口令，请向发放人索取后填写。
+          </p>
+          <input
+            type="text"
+            value={codeInput}
+            onChange={(e) => setCodeInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void verifyCode();
+            }}
+            placeholder="请输入访问口令"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="mt-4 w-full text-base border border-gray-200 rounded-xl px-3 py-3 focus:outline-none focus:border-gray-400"
+          />
+          {codeError && <p className="text-sm text-[#B23A2E] mt-2">{codeError}</p>}
+          <button
+            type="button"
+            onClick={() => void verifyCode()}
+            disabled={verifying}
+            className="mt-4 w-full py-3 rounded-xl bg-[#1C1C1C] text-white text-base font-medium hover:bg-black disabled:opacity-50"
+          >
+            {verifying ? '校验中…' : '进入问卷'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === 'intro') {
+    const paragraphs = (data.survey.description || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return (
+      <div className="min-h-[100dvh] bg-gray-50 flex items-center justify-center px-4 py-8">
+        <div className={`bg-white rounded-2xl shadow-sm p-6 sm:p-8 w-full ${
+          view === 'd' ? 'max-w-2xl' : 'max-w-lg'
+        }`}>
+          <h1 className="text-lg sm:text-xl font-bold text-gray-900">{data.survey.title}</h1>
+          <div className="mt-4 space-y-3 text-sm sm:text-base text-gray-700 leading-relaxed">
+            {paragraphs.map((line, index) => (
+              <p key={index}>{line}</p>
+            ))}
+          </div>
+          {data.survey.deadline && (
+            <p className="mt-4 text-xs text-gray-400">截止日期：{data.survey.deadline}</p>
+          )}
+          <button
+            type="button"
+            onClick={startFilling}
+            disabled={countdown > 0}
+            className="mt-6 w-full py-3 rounded-xl bg-[#1C1C1C] text-white text-base font-medium hover:bg-black disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed"
+          >
+            {countdown > 0 ? `请先阅读说明（${countdown} 秒）` : '开始填写'}
+          </button>
         </div>
       </div>
     );
@@ -103,23 +304,12 @@ export default function AnonymousSurveyPage() {
       sections={data.sections}
       questions={data.questions}
       identityFields={data.collect_identity}
+      layout={view === 'd' ? 'sheet' : 'step'}
+      size={view === 'm' ? 'mobile' : 'large'}
       // 草稿按「问卷 + 设备码」隔离：同一台手机可断点续答，换设备不会串。
       draftKey={`survey_draft_anon_${shareToken}_${deviceId}`}
       draftStorage="local"
-      onSubmit={async (answers: SurveyAnswers, identity) => {
-        try {
-          await submitAnonymousSurvey(shareToken, answers, identity, deviceId);
-          setSubmitted(true);
-        } catch (e) {
-          // 服务端 409：本设备已经提交过。直接显示完成页，而不是停在表单上。
-          const message = e instanceof Error ? e.message : '';
-          if (message.includes('已完成')) {
-            setSubmitted(true);
-            return;
-          }
-          throw e;
-        }
-      }}
+      onSubmit={handleSubmit}
     />
   );
 }

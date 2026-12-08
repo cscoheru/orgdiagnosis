@@ -16,6 +16,10 @@ RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").lower() == "true"
 # 会场场景可通过 SURVEY_SUBMIT_LIMIT 临时调高。
 SURVEY_SUBMIT_LIMIT = os.getenv("SURVEY_SUBMIT_LIMIT", "60/minute")
 
+# 打开匿名问卷（含口令校验）的额度。设口令的问卷靠这个挡暴力猜口令；
+# 正常填答人刷新几次远到不了上限，所以对没设口令的问卷也只是顺手加的保险。
+SURVEY_OPEN_LIMIT = os.getenv("SURVEY_OPEN_LIMIT", "30/minute")
+
 _DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 

@@ -156,15 +156,35 @@ export async function getSurveyAnalysis(key: string, segmentBy?: string): Promis
 export interface AnonymousSurveyData extends GenericPublicSurvey {
   /** 同一设备已提交过：前端直接显示完成页，不再给表单 */
   already_submitted?: boolean;
+  /** 设了访问口令且本次没给对：questions 为空，前端先渲染口令页 */
+  requires_code?: boolean;
+}
+
+/**
+ * 口令只走请求头，不进 URL：GET 的 query 会落到 nginx 访问日志和浏览器历史里，
+ * 而这是发给全体填答人的共享串。前端也只在内存里持有，刷新即丢。
+ *
+ * 设备码也走请求头：打开问卷的限流按设备码分桶。办公室 WiFi 下几十号人共用一个
+ * 出口 IP，只按 IP 分桶的话一个人刷新几次就把全公司都挡在 429 外面了。
+ */
+function accessCodeHeaders(accessCode?: string | null): Record<string, string> {
+  return accessCode ? { 'X-Access-Code': accessCode } : {};
 }
 
 export async function getAnonymousSurvey(
   shareToken: string,
   deviceId?: string,
+  accessCode?: string | null,
 ): Promise<AnonymousSurveyData> {
   const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : '';
   return jsonFetch<AnonymousSurveyData>(
     `/api/v1/assessment/surveys/public/a/${shareToken}${query}`,
+    {
+      headers: {
+        ...(deviceId ? { 'X-Device-Id': deviceId } : {}),
+        ...accessCodeHeaders(accessCode),
+      },
+    },
   );
 }
 
@@ -173,14 +193,29 @@ export async function submitAnonymousSurvey(
   answers: SurveyAnswers,
   identity: Record<string, string> = {},
   deviceId?: string,
+  accessCode?: string | null,
 ): Promise<{ submitted: boolean; response_key: string }> {
   return jsonFetch(`/api/v1/assessment/surveys/public/a/${shareToken}/submit`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(deviceId ? { 'X-Device-Id': deviceId } : {}),
+      ...accessCodeHeaders(accessCode),
     },
     body: JSON.stringify({ answers, identity, ...(deviceId ? { device_id: deviceId } : {}) }),
+  });
+}
+
+// ── 访问口令（顾问端） ──
+
+/** 设置或清除匿名共享链接的访问口令；传 null / 空串即清除。 */
+export async function setSurveyAccessCode(
+  key: string,
+  code: string | null,
+): Promise<{ requires_code: boolean }> {
+  return jsonFetch<{ requires_code: boolean }>(`/api/v1/assessment/surveys/${key}/access-code`, {
+    method: 'POST',
+    body: JSON.stringify({ code }),
   });
 }
 

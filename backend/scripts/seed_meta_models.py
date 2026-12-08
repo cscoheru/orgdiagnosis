@@ -825,6 +825,9 @@ META_MODELS = [
              "description": "填写页题号：sequential=连续编号，original=保留导入时的原题号"},
             {"field_name": "source_docx", "field_type": "string", "is_required": False, "description": "导入来源文件名（不保留原始文件）"},
             {"field_name": "import_warnings", "field_type": "object", "is_required": False, "description": "导入时产生的待人工确认项"},
+            # 匿名共享链接的访问口令。存 PBKDF2-SHA256 哈希而不是明文：
+            # 口令是发给全体填答人的共享串，但库里仍不该留明文。
+            {"field_name": "access_code_hash", "field_type": "string", "is_required": False, "description": "匿名共享链接访问口令的哈希；为空表示不设口令"},
         ],
         "description": "问卷管理 — 测评问卷实例",
     },

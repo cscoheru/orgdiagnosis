@@ -10,10 +10,10 @@ import os
 import re
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
-from app.rate_limit import SURVEY_SUBMIT_LIMIT, limiter, survey_submit_key
+from app.rate_limit import SURVEY_OPEN_LIMIT, SURVEY_SUBMIT_LIMIT, limiter, survey_submit_key
 from app.services.survey import notifier, ops
 
 router = APIRouter(tags=["问卷工具"])
@@ -330,6 +330,26 @@ def api_share(key: str, request: Request):
         raise HTTPException(404, str(exc))
 
 
+@router.post("/assessment/surveys/{key}/access-code", summary="设置/清除匿名共享链接的访问口令")
+def api_set_access_code(key: str, data: dict):
+    """口令只对匿名共享链接生效：署名问卷本来就一人一链接，不需要共享口令。
+
+    传空串或 null 即清除口令。口令本身不落库也不回显，接口只回「是否需要口令」。
+    """
+    from app.services.assessment_service import get_survey
+
+    if not get_survey(key):
+        raise HTTPException(404, "问卷不存在")
+    code = data.get("code")
+    if code is not None and not isinstance(code, str):
+        raise HTTPException(400, "code 必须是字符串或 null")
+    try:
+        ops.set_access_code(key, code)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"requires_code": bool(code and code.strip())}
+
+
 # ──────────────────────────────────────────────
 # 导出
 # ──────────────────────────────────────────────
@@ -389,7 +409,11 @@ def api_send_email(key: str, request: Request, data: dict):
 # ──────────────────────────────────────────────
 
 @router.get("/assessment/surveys/public/a/{share_token}", summary="匿名问卷作答引导页数据")
-def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
+@limiter.limit(SURVEY_OPEN_LIMIT, key_func=survey_submit_key)
+def api_anonymous_get(request: Request, share_token: str,
+                      device_id: str | None = Query(None),
+                      access_code: str | None = Query(None),
+                      x_access_code: str | None = Header(default=None, alias="X-Access-Code")):
     survey = ops.find_survey_by_share_token(share_token)
     if not survey:
         raise HTTPException(404, "链接无效")
@@ -403,6 +427,28 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
     if props.get("status") != "published":
         raise HTTPException(403, "问卷尚未发布")
 
+    # 访问口令：没给或给错都不下发题目，只回「需要口令」。
+    # 题目、章节、身份字段一个都不给——否则前端把结构缓存下来，口令就形同虚设。
+    # 优先取请求头：口令放进 URL 会落到 nginx 访问日志里。
+    code = x_access_code or access_code
+    if ops.requires_access_code(props) and not ops.verify_access_code(
+        props.get("access_code_hash"), code
+    ):
+        return {
+            "requires_code": True,
+            "already_submitted": False,
+            "survey": {
+                "title": props.get("title", ""),
+                "description": "",
+                "anonymous": True,
+                "deadline": props.get("deadline"),
+                "numbering": props.get("numbering") or "sequential",
+            },
+            "sections": [],
+            "questions": [],
+            "collect_identity": [],
+        }
+
     # 同一台设备提交过就不再显示表单：手机扫码场景下防止重复作答。
     already_submitted = False
     if device_id and _DEVICE_RE.fullmatch(device_id):
@@ -414,6 +460,7 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
         )
 
     return {
+        "requires_code": False,
         "already_submitted": already_submitted,
         "survey": {
             "title": props.get("title", ""),
@@ -430,7 +477,8 @@ def api_anonymous_get(share_token: str, device_id: str | None = Query(None)):
 
 @router.post("/assessment/surveys/public/a/{share_token}/submit", summary="匿名问卷提交")
 @limiter.limit(SURVEY_SUBMIT_LIMIT, key_func=survey_submit_key)
-def api_anonymous_submit(request: Request, share_token: str, data: dict):
+def api_anonymous_submit(request: Request, share_token: str, data: dict,
+                         x_access_code: str | None = Header(default=None, alias="X-Access-Code")):
     # 同步函数：内部全是同步 Arango 查询和计分。写成 async def 会让每个
     # worker 的事件循环一次只能处理一个提交，200 并发时 p50 直接涨到 4s。
     # 交给 FastAPI 线程池后，同一 worker 可以并发处理多个提交。
@@ -449,6 +497,14 @@ def api_anonymous_submit(request: Request, share_token: str, data: dict):
         raise HTTPException(410, "问卷已关闭")
     if props.get("status") != "published":
         raise HTTPException(403, "问卷不可作答")
+
+    # 口令在提交处再验一次：只卡读取的话，拿到 share_token 的人直接 POST 就能绕过。
+    # 请求头优先于 body：前端只在内存里持有口令，不让它进 URL 和访问日志。
+    code = x_access_code or data.get("access_code")
+    if ops.requires_access_code(props) and not ops.verify_access_code(
+        props.get("access_code_hash"), code
+    ):
+        raise HTTPException(403, "访问口令不正确")
 
     answers = data.get("answers") or {}
     questions = props.get("questions") or []

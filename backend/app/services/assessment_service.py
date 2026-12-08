@@ -655,7 +655,7 @@ SURVEY_UPDATABLE_FIELDS = (
     "title", "description", "anonymous", "deadline", "template",
     "questions", "sections", "scoring_model", "numbering",
     "share_token", "collect_identity", "send_config",
-    "source_docx", "import_warnings",
+    "source_docx", "import_warnings", "access_code_hash",
 )
 
 # 对外契约字段：一旦发布，填答人看到的题目结构就不能再变。
