@@ -1152,6 +1152,58 @@ def compute_survey_stats(survey_key: str) -> dict:
         if props.get("status") == "completed":
             bucket["completed"] += 1
 
+    # 按单选题分布：像 S1「岗位类别」这类人群题，实时看每类人交了多少份。
+    # 只统计已提交作答；没作答的单独计数，不能混进任何一个人群。
+    single_questions = [q for q in questions if q.get("type") == "single" and q.get("id")]
+    counters: dict[str, dict[str, int]] = {q["id"]: {} for q in single_questions}
+    by_day: dict[str, int] = {}
+    for response in responses:
+        props = response.get("properties", {})
+        if props.get("status") != "submitted":
+            continue
+        day = str(props.get("submitted_at") or "")[:10]
+        if day:
+            by_day[day] = by_day.get(day, 0) + 1
+        answers = props.get("answers") or {}
+        for qid, counter in counters.items():
+            raw = answers.get(qid)
+            if isinstance(raw, list):
+                raw = raw[0] if raw else None
+            key = "" if raw in (None, "") else str(raw)
+            counter[key] = counter.get(key, 0) + 1
+
+    by_question: dict[str, dict] = {}
+    for q in single_questions:
+        qid = q["id"]
+        counter = counters[qid]
+        options = [
+            {
+                "value": str(o.get("value")),
+                "label": str(o.get("label") or o.get("value") or ""),
+                "count": counter.get(str(o.get("value")), 0),
+            }
+            for o in (q.get("options") or [])
+        ]
+        known = {o["value"] for o in options}
+        # 值不在选项里（旧卷改过选项）也算「未作答」，否则会出现对不上选项的幽灵数字。
+        unmatched = sum(n for k, n in counter.items() if k and k not in known)
+        by_question[qid] = {
+            "question_id": qid,
+            "title": str(q.get("title") or ""),
+            "options": options,
+            "unanswered": counter.get("", 0) + unmatched,
+            "total": submitted_responses,
+        }
+
+    # 人群题优先用 scoring_model 里声明的分层字段；没有声明就退到第一道单选题。
+    scoring = (survey or {}).get("properties", {}).get("scoring_model") or {}
+    segment_question_id = next(
+        (s.get("by") for s in (scoring.get("segments") or []) if s.get("by")),
+        None,
+    )
+    if segment_question_id not in by_question:
+        segment_question_id = single_questions[0]["id"] if single_questions else None
+
     by_dept: dict[str, dict] = {}
     for p in participants:
         props = p.get("properties", {})
@@ -1173,6 +1225,9 @@ def compute_survey_stats(survey_key: str) -> dict:
         "anonymous_submitted": anonymous_submitted,
         "by_zone": by_zone,
         "zone_question_id": zone_question_id,
+        "by_question": by_question,
+        "by_day": by_day,
+        "segment_question_id": segment_question_id,
     }
 
 

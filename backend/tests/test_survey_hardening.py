@@ -671,6 +671,40 @@ def test_stats_group_by_zone(install):
     assert stats["by_zone"]["重庆片区"] == {"submitted": 1, "total": 0, "completed": 0}
 
 
+def test_stats_breakdown_by_single_question(install):
+    """S1 这类单选题要能按选项实时计数，供「按人群看完成进度」。"""
+    install(FakeSvc([
+        _obj("s1", "Assessment_Survey",
+             questions=[{
+                 "id": "S1", "type": "single", "title": "岗位类别",
+                 "options": [
+                     {"value": "1", "label": "总经理/片区经理"},
+                     {"value": "2", "label": "城市经理"},
+                     {"value": "3", "label": "区县主管"},
+                 ],
+             }],
+             scoring_model={"segments": [{"by": "S1", "groups": {"业务": ["1"]}}]}),
+        _obj("r1", "Assessment_Response", survey_id="s1", participant_key="anon_a",
+             status="submitted", answers={"S1": "1"},
+             submitted_at="2026-12-08T09:00:00"),
+        _obj("r2", "Assessment_Response", survey_id="s1", participant_key="anon_b",
+             status="submitted", answers={"S1": "3"},
+             submitted_at="2026-12-08T10:00:00"),
+        _obj("r3", "Assessment_Response", survey_id="s1", participant_key="anon_c",
+             status="submitted", answers={}, submitted_at="2026-12-09T08:00:00"),
+        # 未提交的草稿不能进统计：否则「完成人数」会被中途退出的人虚增。
+        _obj("r4", "Assessment_Response", survey_id="s1", participant_key="anon_d",
+             status="in_progress", answers={"S1": "2"}),
+    ]))
+    stats = compute_survey_stats("s1")
+    assert stats["segment_question_id"] == "S1"
+    breakdown = stats["by_question"]["S1"]
+    assert breakdown["total"] == 3
+    assert [o["count"] for o in breakdown["options"]] == [1, 0, 1]
+    assert breakdown["unanswered"] == 1
+    assert stats["by_day"] == {"2026-12-08": 2, "2026-12-09": 1}
+
+
 def test_multi_requires_at_least_two():
     """多选题默认至少 2 项；显式 min_select=1 可放宽。"""
     q = {"id": "M1", "type": "multi", "title": "多选", "required": True,

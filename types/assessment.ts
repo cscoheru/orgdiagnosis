@@ -219,6 +219,22 @@ export interface SurveyStats {
   by_zone?: Record<string, { submitted: number; total: number; completed: number }>;
   /** 识别出的“片区”填空题 id（用于说明统计口径） */
   zone_question_id?: string | null;
+  /** 单选题分布：题号 -> 每个选项的已提交份数（S1 岗位类别等） */
+  by_question?: Record<string, SurveyQuestionBreakdown>;
+  /** 每日提交份数，日期为 YYYY-MM-DD（服务器时区） */
+  by_day?: Record<string, number>;
+  /** 用来做人群分层的那道单选题（默认取 scoring_model 声明的分层字段） */
+  segment_question_id?: string | null;
+}
+
+export interface SurveyQuestionBreakdown {
+  question_id: string;
+  title: string;
+  options: { value: string; label: string; count: number }[];
+  /** 已提交但没答/答了不在选项里的份数 */
+  unanswered: number;
+  /** 已提交总份数（各选项 + unanswered 之和） */
+  total: number;
 }
 
 export interface PublicSurveyData {

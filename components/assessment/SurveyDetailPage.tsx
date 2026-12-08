@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   getSurveyDetail, listParticipants, listSurveyResponses, getSurveyResponse,
+  getSurveyStats,
   publishSurvey, closeSurvey, reopenSurvey, unpublishSurvey,
 } from '@/lib/api/assessment-api';
 import type { Survey, SurveyParticipant, SurveyResponse, SurveyStats } from '@/types/assessment';
@@ -74,6 +75,16 @@ export default function SurveyDetailPage({ surveyId, projectId, onBack, onViewRe
       setActiveTab('questions');
     }
   }, [survey]);
+
+  // 「完成追踪」页签开着时每 30 秒自动刷新：问卷发出去以后不用手点也能看到新增作答。
+  // 只拉统计（不动 participants / 整份作答列表），避免每 30 秒把几百份作答全拖一遍。
+  useEffect(() => {
+    if (activeTab !== 'tracking') return;
+    const timer = setInterval(() => {
+      void getSurveyStats(surveyId).then(setStats).catch(() => { /* 轮询失败不打扰页面 */ });
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [activeTab, surveyId]);
 
   // 自定义问卷的作答详情：与 OPI 报告完全分开，避免点开问卷作答却进了 OPI 报告。
   const openResponse = useCallback(async (responseKey: string) => {
@@ -484,6 +495,17 @@ function TrackingView({
   );
   const totalSubmitted = stats.submitted_responses ?? 0;
 
+  // 人群题（默认 S1 岗位类别）：直接看每一类人各交了多少份，不用等全部收齐再看分布。
+  const segment = stats.segment_question_id
+    ? stats.by_question?.[stats.segment_question_id]
+    : undefined;
+  // 其他单选题的分布放进折叠区，默认不占版面；全为 0 的题先不显示。
+  const otherBreakdowns = Object.values(stats.by_question || {})
+    .filter(b => b.question_id !== segment?.question_id)
+    .filter(b => b.options.some(o => o.count > 0));
+  const dayEntries = Object.entries(stats.by_day || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const dayMax = Math.max(1, ...dayEntries.map(([, n]) => n));
+
   // Recent completions
   const recentCompletions = participants
     .filter(p => p.properties.status === 'completed' && p.properties.completed_at)
@@ -518,6 +540,84 @@ function TrackingView({
           </>
         )}
       </div>
+
+      {/* 按人群（岗位类别）：五类人各交了多少份，随提交实时变化 */}
+      {segment && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <div className="flex items-baseline justify-between mb-1">
+            <h3 className="text-sm font-semibold text-gray-800">按岗位人群</h3>
+            <span className="text-xs text-gray-400">已提交 {totalSubmitted} 份</span>
+          </div>
+          <p className="text-xs text-gray-400 mb-3">
+            {segment.title}　只统计已提交的作答；没选这题的单列在下方。
+          </p>
+          <div className="space-y-3">
+            {segment.options.map(o => {
+              const ratio = totalSubmitted > 0 ? o.count / totalSubmitted : 0;
+              return (
+                <div key={o.value}>
+                  <div className="flex items-center justify-between mb-1 gap-3">
+                    <span className="text-sm text-gray-700 truncate">{o.label}</span>
+                    <span className="text-xs text-gray-500 flex-shrink-0">
+                      {o.count} 份 · 占 {(ratio * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${Math.min(ratio * 100, 100)}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {segment.unanswered > 0 && (
+            <p className="text-xs text-gray-400 mt-3">未作答/不在选项内：{segment.unanswered} 份</p>
+          )}
+        </div>
+      )}
+
+      {/* 每日提交：看催收节奏，判断还剩几天需要补推动 */}
+      {dayEntries.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <h3 className="text-sm font-semibold text-gray-800 mb-3">每日提交</h3>
+          <div className="space-y-2">
+            {dayEntries.map(([day, n]) => (
+              <div key={day} className="flex items-center gap-3">
+                <span className="text-xs text-gray-500 w-24 flex-shrink-0">{day}</span>
+                <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="h-full bg-green-500 rounded-full" style={{ width: `${(n / dayMax) * 100}%` }} />
+                </div>
+                <span className="text-xs text-gray-600 w-10 text-right flex-shrink-0">{n} 份</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 其他单选题分布：默认收起，需要时展开 */}
+      {otherBreakdowns.length > 0 && (
+        <details className="bg-white border border-gray-200 rounded-xl p-4">
+          <summary className="text-sm font-semibold text-gray-800 cursor-pointer select-none">
+            其他题目分布（{otherBreakdowns.length} 题）
+          </summary>
+          <div className="mt-3 space-y-4">
+            {otherBreakdowns.map(b => (
+              <div key={b.question_id}>
+                <p className="text-xs font-medium text-gray-600 mb-1">{b.title}</p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {b.options.map(o => (
+                    <span key={o.value} className="text-xs text-gray-500">
+                      {o.label} <strong className="text-gray-800">{o.count}</strong>
+                    </span>
+                  ))}
+                  {b.unanswered > 0 && (
+                    <span className="text-xs text-gray-400">未作答 {b.unanswered}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {/* By zone */}
       {zoneEntries.length > 0 && (
