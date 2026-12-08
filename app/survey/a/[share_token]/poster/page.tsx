@@ -49,7 +49,14 @@ export default function SurveyPosterPage() {
           </div>
         )}
 
-        <p className="mt-4 text-xs text-gray-400 break-all">{url}</p>
+        {/* 链接做成可点的：发到群里时有人习惯直接点文字，而不是扫码 */}
+        {url && (
+          <p className="mt-4 text-xs break-all">
+            <a href={url} className="text-[#1C1C1C] underline underline-offset-2 hover:text-[#B23A2E]">
+              {url}
+            </a>
+          </p>
+        )}
 
         <ul className="mt-6 text-left text-sm text-gray-600 space-y-2 leading-relaxed">
           <li>· 手机、平板、电脑通用，打开后自动适配屏幕。</li>
