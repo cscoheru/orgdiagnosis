@@ -705,6 +705,23 @@ def test_stats_breakdown_by_single_question(install):
     assert stats["by_day"] == {"2026-12-08": 2, "2026-12-09": 1}
 
 
+def test_stats_by_day_falls_back_to_started_at(install):
+    """早期作答缺 submitted_at 时按开始日期归档，每日合计要等于已提交总数。"""
+    install(FakeSvc([
+        _obj("s1", "Assessment_Survey", questions=[]),
+        # 历史数据：提交了，但当时还没写 submitted_at 字段。
+        _obj("r1", "Assessment_Response", survey_id="s1", participant_key="anon_a",
+             status="submitted", answers={}, submitted_at=None,
+             started_at="2026-11-28T10:21:20"),
+        _obj("r2", "Assessment_Response", survey_id="s1", participant_key="anon_b",
+             status="submitted", answers={}, submitted_at="2026-12-08T09:00:00",
+             started_at="2026-12-08T08:00:00"),
+    ]))
+    stats = compute_survey_stats("s1")
+    assert stats["by_day"] == {"2026-11-28": 1, "2026-12-08": 1}
+    assert sum(stats["by_day"].values()) == stats["submitted_responses"]
+
+
 def test_stats_duration_buckets(install):
     """答题时长按桶统计；没有有效计时的作答不能被当成 0 秒。"""
     install(FakeSvc([

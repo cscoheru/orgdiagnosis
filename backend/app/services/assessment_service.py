@@ -1162,7 +1162,9 @@ def compute_survey_stats(survey_key: str) -> dict:
         props = response.get("properties", {})
         if props.get("status") != "submitted":
             continue
-        day = str(props.get("submitted_at") or "")[:10]
+        # 早期作答没有 submitted_at（当时提交流程还没写这个字段），退回开始日期，
+        # 否则「每日提交」的合计会少于「已提交」总数，追踪页两个数字对不上。
+        day = str(props.get("submitted_at") or props.get("started_at") or "")[:10]
         if day:
             by_day[day] = by_day.get(day, 0) + 1
         duration = props.get("duration_seconds")
